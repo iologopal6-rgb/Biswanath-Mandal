@@ -1,0 +1,6 @@
+{
+  "name": "FF Arena",
+  "description": "Esports tournament arena and demo wallet app for Free Fire custom room matches.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,296 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+enum class JoinOutcome {
+    SUCCESS,
+    NOT_FOUND,
+    ALREADY_JOINED,
+    SLOT_FULL,
+    INSUFFICIENT_BALANCE
+}
+
+enum class WithdrawOutcome {
+    SUCCESS,
+    BELOW_MINIMUM,
+    INSUFFICIENT_BALANCE
+}
+
+enum class DepositOutcome {
+    SUCCESS,
+    BELOW_MINIMUM,
+    INVALID_REFERENCE
+}
+
+@Dao
+interface ArenaDao {
+
+    // Session & Accounts
+    @Query("SELECT * FROM session_state WHERE id = 1 LIMIT 1")
+    fun observeSession(): Flow<SessionStateEntity?>
+
+    @Query("SELECT * FROM session_state WHERE id = 1 LIMIT 1")
+    suspend fun getSession(): SessionStateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSession(session: SessionStateEntity)
+
+    @Query("SELECT * FROM player_accounts ORDER BY createdAtMillis DESC")
+    fun observeAllPlayers(): Flow<List<PlayerAccountEntity>>
+
+    @Query("SELECT * FROM player_accounts WHERE id = :playerId LIMIT 1")
+    fun observePlayerById(playerId: Long): Flow<PlayerAccountEntity?>
+
+    @Query("SELECT * FROM player_accounts WHERE id = :playerId LIMIT 1")
+    suspend fun getPlayerById(playerId: Long): PlayerAccountEntity?
+
+    @Query("SELECT * FROM player_accounts WHERE LOWER(identifier) = LOWER(:identifier) LIMIT 1")
+    suspend fun getPlayerByIdentifier(identifier: String): PlayerAccountEntity?
+
+    @Query("SELECT COUNT(*) FROM player_accounts")
+    suspend fun getPlayerCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPlayer(account: PlayerAccountEntity): Long
+
+    @Query("UPDATE player_accounts SET balance = balance + :amount WHERE id = :playerId")
+    suspend fun addPlayerBalance(playerId: Long, amount: Int): Int
+
+    @Query("UPDATE player_accounts SET balance = balance - :amount WHERE id = :playerId AND balance >= :amount")
+    suspend fun deductPlayerBalanceIfEnough(playerId: Long, amount: Int): Int
+
+    // Arena Config (Payment Receive + Customer Care)
+    @Query("SELECT * FROM arena_config WHERE id = 1 LIMIT 1")
+    fun observeConfig(): Flow<ArenaConfigEntity?>
+
+    @Query("SELECT * FROM arena_config WHERE id = 1 LIMIT 1")
+    suspend fun getConfig(): ArenaConfigEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertConfig(config: ArenaConfigEntity)
+
+    // Matches & Registrations
+    @Query("SELECT * FROM tournament_matches ORDER BY id ASC")
+    fun observeMatches(): Flow<List<TournamentMatchEntity>>
+
+    @Query("SELECT * FROM tournament_matches WHERE id = :matchId LIMIT 1")
+    suspend fun getMatchById(matchId: Int): TournamentMatchEntity?
+
+    @Query("SELECT COUNT(*) FROM tournament_matches")
+    suspend fun getMatchCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMatchesIgnore(matches: List<TournamentMatchEntity>)
+
+    @Insert
+    suspend fun insertMatch(match: TournamentMatchEntity): Long
+
+    @Update
+    suspend fun updateMatch(match: TournamentMatchEntity)
+
+    @Query("DELETE FROM tournament_matches WHERE id = :matchId")
+    suspend fun deleteMatchById(matchId: Int)
+
+    @Query("DELETE FROM match_registrations WHERE matchId = :matchId")
+    suspend fun deleteRegistrationsForMatch(matchId: Int)
+
+    @Query("SELECT * FROM match_registrations WHERE playerId = :playerId")
+    fun observeRegistrationsForPlayer(playerId: Long): Flow<List<MatchRegistrationEntity>>
+
+    @Query("SELECT * FROM match_registrations WHERE playerId = :playerId AND matchId = :matchId LIMIT 1")
+    suspend fun getRegistration(playerId: Long, matchId: Int): MatchRegistrationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertRegistration(registration: MatchRegistrationEntity)
+
+    @Query("UPDATE tournament_matches SET joinedSlots = joinedSlots + 1 WHERE id = :matchId AND joinedSlots < maxSlots")
+    suspend fun incrementMatchSlot(matchId: Int): Int
+
+    // Transactions
+    @Query("SELECT * FROM wallet_transactions WHERE playerId = :playerId ORDER BY createdAtMillis DESC, id DESC")
+    fun observeTransactionsForPlayer(playerId: Long): Flow<List<WalletTransactionEntity>>
+
+    @Insert
+    suspend fun insertTransaction(transaction: WalletTransactionEntity)
+
+    // Coin Payment Requests
+    @Query("SELECT * FROM coin_payment_requests WHERE playerId = :playerId ORDER BY createdAtMillis DESC, id DESC")
+    fun observePaymentRequestsForPlayer(playerId: Long): Flow<List<CoinPaymentRequestEntity>>
+
+    @Query("SELECT * FROM coin_payment_requests ORDER BY CASE WHEN status = 'PENDING' THEN 0 ELSE 1 END, createdAtMillis DESC, id DESC")
+    fun observeAllPaymentRequests(): Flow<List<CoinPaymentRequestEntity>>
+
+    @Query("SELECT * FROM coin_payment_requests WHERE id = :requestId LIMIT 1")
+    suspend fun getPaymentRequestById(requestId: Long): CoinPaymentRequestEntity?
+
+    @Insert
+    suspend fun insertPaymentRequest(request: CoinPaymentRequestEntity): Long
+
+    @Query("UPDATE coin_payment_requests SET status = :status, adminNote = :adminNote WHERE id = :requestId")
+    suspend fun updatePaymentRequestStatus(requestId: Long, status: String, adminNote: String)
+
+    // Customer Care Tickets
+    @Query("SELECT * FROM support_tickets WHERE playerId = :playerId ORDER BY updatedAtMillis DESC, id DESC")
+    fun observeTicketsForPlayer(playerId: Long): Flow<List<SupportTicketEntity>>
+
+    @Query("SELECT * FROM support_tickets ORDER BY CASE WHEN status = 'OPEN' THEN 0 WHEN status = 'REPLIED' THEN 1 ELSE 2 END, updatedAtMillis DESC, id DESC")
+    fun observeAllTickets(): Flow<List<SupportTicketEntity>>
+
+    @Insert
+    suspend fun insertTicket(ticket: SupportTicketEntity): Long
+
+    @Query("UPDATE support_tickets SET adminReply = :reply, status = :status, updatedAtMillis = :updatedAt WHERE id = :ticketId")
+    suspend fun replyToTicket(ticketId: Long, reply: String, status: String, updatedAt: Long)
+
+    // Atomic Transactions
+    @Transaction
+    suspend fun joinMatchAtomic(
+        playerId: Long,
+        matchId: Int,
+        uid: String,
+        txTitle: String,
+        txSubtitle: String
+    ): JoinOutcome {
+        val match = getMatchById(matchId) ?: return JoinOutcome.NOT_FOUND
+        if (getRegistration(playerId, matchId) != null) return JoinOutcome.ALREADY_JOINED
+        if (match.joinedSlots >= match.maxSlots) return JoinOutcome.SLOT_FULL
+
+        val player = getPlayerById(playerId) ?: return JoinOutcome.INSUFFICIENT_BALANCE
+        if (player.balance < match.entryFee) return JoinOutcome.INSUFFICIENT_BALANCE
+
+        val deducted = deductPlayerBalanceIfEnough(playerId, match.entryFee)
+        if (deducted == 0) return JoinOutcome.INSUFFICIENT_BALANCE
+
+        val slotUpdated = incrementMatchSlot(matchId)
+        if (slotUpdated == 0) {
+            addPlayerBalance(playerId, match.entryFee)
+            return JoinOutcome.SLOT_FULL
+        }
+
+        insertRegistration(
+            MatchRegistrationEntity(
+                playerId = playerId,
+                matchId = matchId,
+                registeredUid = uid
+            )
+        )
+        insertTransaction(
+            WalletTransactionEntity(
+                playerId = playerId,
+                title = txTitle,
+                subtitle = txSubtitle,
+                amount = -match.entryFee,
+                type = "ENTRY_FEE"
+            )
+        )
+        return JoinOutcome.SUCCESS
+    }
+
+    @Transaction
+    suspend fun depositCoinsAtomic(
+        playerId: Long,
+        amount: Int,
+        txTitle: String,
+        txSubtitle: String
+    ) {
+        addPlayerBalance(playerId, amount)
+        insertTransaction(
+            WalletTransactionEntity(
+                playerId = playerId,
+                title = txTitle,
+                subtitle = txSubtitle,
+                amount = amount,
+                type = "DEPOSIT"
+            )
+        )
+    }
+
+    @Transaction
+    suspend fun requestWithdrawAtomic(
+        playerId: Long,
+        playerName: String,
+        amount: Int,
+        upiId: String,
+        txTitle: String,
+        txSubtitle: String,
+        minWithdrawAmount: Int = 50
+    ): WithdrawOutcome {
+        if (amount < minWithdrawAmount) return WithdrawOutcome.BELOW_MINIMUM
+        val deducted = deductPlayerBalanceIfEnough(playerId, amount)
+        if (deducted == 0) return WithdrawOutcome.INSUFFICIENT_BALANCE
+
+        insertPaymentRequest(
+            CoinPaymentRequestEntity(
+                playerId = playerId,
+                playerName = playerName,
+                requestType = "WITHDRAW",
+                amount = amount,
+                paymentAccount = upiId,
+                paymentMethod = "UPI ID",
+                status = "PENDING"
+            )
+        )
+        insertTransaction(
+            WalletTransactionEntity(
+                playerId = playerId,
+                title = txTitle,
+                subtitle = txSubtitle,
+                amount = -amount,
+                type = "WITHDRAW"
+            )
+        )
+        return WithdrawOutcome.SUCCESS
+    }
+
+    @Transaction
+    suspend fun processPaymentRequestAtomic(
+        requestId: Long,
+        approve: Boolean,
+        adminNote: String
+    ) {
+        val request = getPaymentRequestById(requestId) ?: return
+        if (request.status != "PENDING") return
+
+        if (approve) {
+            updatePaymentRequestStatus(requestId, "APPROVED", adminNote)
+            if (request.requestType == "DEPOSIT") {
+                addPlayerBalance(request.playerId, request.amount)
+                insertTransaction(
+                    WalletTransactionEntity(
+                        playerId = request.playerId,
+                        title = "অ্যাডমিন কয়েন অ্যাপ্রুভ",
+                        subtitle = "${request.paymentMethod}: ${request.paymentAccount}",
+                        amount = request.amount,
+                        type = "DEPOSIT"
+                    )
+                )
+            }
+        } else {
+            updatePaymentRequestStatus(requestId, "REJECTED", adminNote)
+            if (request.requestType == "WITHDRAW") {
+                addPlayerBalance(request.playerId, request.amount)
+                insertTransaction(
+                    WalletTransactionEntity(
+                        playerId = request.playerId,
+                        title = "উইথড্র বাতিল (রিফান্ড)",
+                        subtitle = adminNote.ifBlank { request.paymentAccount },
+                        amount = request.amount,
+                        type = "DEPOSIT"
+                    )
+                )
+            }
+        }
+    }
+
+    @Transaction
+    suspend fun deleteTournamentWithRegistrations(matchId: Int) {
+        deleteRegistrationsForMatch(matchId)
+        deleteMatchById(matchId)
+    }
+}

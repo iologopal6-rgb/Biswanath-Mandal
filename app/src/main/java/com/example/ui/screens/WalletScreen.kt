@@ -28,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ContentCopy
@@ -118,9 +117,6 @@ fun WalletScreen(
     hasAnyTransactions: Boolean,
     selectedTxFilter: WalletTransactionFilter,
     onTxFilterSelected: (WalletTransactionFilter) -> Unit,
-    onAddAmountChanged: (String) -> Unit,
-    onPresetAddAmount: (Int) -> Unit,
-    onAddMoneyClicked: () -> Unit,
     onRequestAmountChanged: (String) -> Unit,
     onRequestMethodChanged: (String) -> Unit,
     onRequestReferenceChanged: (String) -> Unit,
@@ -133,7 +129,7 @@ fun WalletScreen(
 ) {
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
-    val historyItemIndex = if (paymentRequests.isEmpty()) 4 else 5 + paymentRequests.size
+    val historyItemIndex = if (paymentRequests.isEmpty()) 3 else 4 + paymentRequests.size
 
     Box(
         modifier = modifier
@@ -177,16 +173,7 @@ fun WalletScreen(
             }
 
             item {
-                AddMoneyDemoCard(
-                    amountText = formState.addAmountText,
-                    onAmountChanged = onAddAmountChanged,
-                    onPresetClick = onPresetAddAmount,
-                    onAddClick = onAddMoneyClicked
-                )
-            }
-
-            item {
-                WithdrawDemoCard(
+                WithdrawRequestCard(
                     upiText = formState.upiIdText,
                     amountText = formState.withdrawAmountText,
                     onUpiChanged = onUpiIdChanged,
@@ -656,12 +643,12 @@ private fun CopyableAccountRow(
 @Composable
 private fun PlayerRequestStatusCard(request: CoinPaymentRequest) {
     val (statusLabel, statusBg, statusColor) = when (request.status) {
-        PaymentRequestStatus.PENDING -> Triple("অপেক্ষমাণ (Pending)", ArenaOrangeContainer, ArenaOrange)
-        PaymentRequestStatus.APPROVED -> Triple("অ্যাপ্রুভড", ArenaEmeraldSurface, ArenaEmerald)
-        PaymentRequestStatus.REJECTED -> Triple("বাতিল", ArenaDangerContainer, ArenaDanger)
+        PaymentRequestStatus.PENDING -> Triple("Pending", ArenaOrangeContainer, ArenaOrange)
+        PaymentRequestStatus.APPROVED -> Triple("Approved", ArenaEmeraldSurface, ArenaEmerald)
+        PaymentRequestStatus.REJECTED -> Triple("Rejected", ArenaDangerContainer, ArenaDanger)
     }
     val isWithdraw = request.requestType == PaymentRequestType.WITHDRAW
-    val typeLabel = if (isWithdraw) "উইথড্র" else "কয়েন অ্যাড"
+    val typeLabel = if (isWithdraw) "Withdraw" else "Coin Add"
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -826,104 +813,7 @@ private fun EmptyTransactionsCard(message: String) {
 }
 
 @Composable
-private fun AddMoneyDemoCard(
-    amountText: String,
-    onAmountChanged: (String) -> Unit,
-    onPresetClick: (Int) -> Unit,
-    onAddClick: () -> Unit
-) {
-    val presets = listOf(5, 50, 100, 250, 500)
-
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = ArenaCard),
-        border = BorderStroke(1.dp, ArenaBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            SectionHeader(title = stringResource(R.string.wallet_demo_add_title))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                presets.forEach { preset ->
-                    AssistChip(
-                        onClick = { onPresetClick(preset) },
-                        label = {
-                            Text(
-                                text = "+₹$preset",
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = ArenaSlate,
-                            labelColor = ArenaOrange
-                        ),
-                        border = BorderStroke(1.dp, ArenaBorder),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("preset_add_$preset")
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = amountText,
-                onValueChange = onAmountChanged,
-                label = { Text(stringResource(R.string.wallet_amount_label)) },
-                placeholder = { Text(stringResource(R.string.wallet_amount_hint)) },
-                supportingText = {
-                    Text(
-                        text = stringResource(R.string.wallet_deposit_min_helper),
-                        color = ArenaTextMuted
-                    )
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                colors = arenaTextFieldColors(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("add_amount_input")
-            )
-
-            Button(
-                onClick = onAddClick,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ArenaOrange,
-                    contentColor = Color.White
-                ),
-                contentPadding = PaddingValues(vertical = 12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("add_money_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.AddCircleOutline,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.size(6.dp))
-                Text(
-                    text = stringResource(R.string.wallet_add_button),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun WithdrawDemoCard(
+private fun WithdrawRequestCard(
     upiText: String,
     amountText: String,
     onUpiChanged: (String) -> Unit,

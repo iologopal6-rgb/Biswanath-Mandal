@@ -28,11 +28,13 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -281,6 +283,7 @@ fun MatchCard(
     match: TournamentMatch,
     onJoinClick: () -> Unit,
     onCopyFeedback: (String) -> Unit,
+    onPrizePoolClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val animatedProgress by animateFloatAsState(
@@ -384,26 +387,68 @@ fun MatchCard(
                         .clip(RoundedCornerShape(10.dp))
                         .background(ArenaSlate)
                         .border(1.dp, ArenaBorder, RoundedCornerShape(10.dp))
-                        .padding(vertical = 12.dp, horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                        .padding(vertical = 8.dp, horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StatColumn(
-                        label = stringResource(R.string.prize_pool),
-                        value = "₹${match.prizePool}",
-                        valueColor = ArenaEmerald,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = ArenaEmeraldSurface,
+                        border = BorderStroke(1.dp, ArenaEmerald.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onPrizePoolClick)
+                            .testTag("prize_pool_button_${match.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.EmojiEvents,
+                                    contentDescription = null,
+                                    tint = ArenaEmerald,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.prize_pool),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ArenaEmeraldText
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "₹${match.prizePool}",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = ChakraPetchFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = ArenaEmerald
+                            )
+                            Text(
+                                text = "${stringResource(R.string.prize_pool_tap_hint)} ▾",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = ArenaEmeraldText
+                            )
+                        }
+                    }
                     StatColumn(
                         label = stringResource(R.string.per_kill),
                         value = "₹${match.perKill}",
                         valueColor = ArenaTextPrimary,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(0.95f)
                     )
                     StatColumn(
                         label = stringResource(R.string.entry_fee),
                         value = "₹${match.entryFee}",
                         valueColor = ArenaOrange,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(0.95f)
                     )
                 }
 
@@ -785,6 +830,175 @@ fun JoinMatchDialog(
                     text = stringResource(R.string.cancel),
                     color = ArenaTextMuted
                 )
+            }
+        }
+    )
+}
+
+@Composable
+fun PrizePoolListDialog(
+    match: TournamentMatch,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ArenaCard,
+        titleContentColor = ArenaTextPrimary,
+        textContentColor = ArenaTextSecondary,
+        shape = RoundedCornerShape(18.dp),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(ArenaEmeraldSurface)
+                        .border(1.dp, ArenaEmerald.copy(alpha = 0.6f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.EmojiEvents,
+                        contentDescription = null,
+                        tint = ArenaEmerald,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.prize_pool_dialog_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = ArenaTextPrimary
+                    )
+                    Text(
+                        text = "${match.title} • ${match.mode}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ArenaOrange,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ArenaEmeraldSurface,
+                    border = BorderStroke(1.dp, ArenaEmerald.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.prize_pool_total_label),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ArenaEmeraldText
+                        )
+                        Text(
+                            text = "₹${match.prizePool}",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontFamily = ChakraPetchFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = ArenaEmerald
+                        )
+                    }
+                }
+
+                if (match.prizePoolList.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.prize_pool_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ArenaTextMuted
+                    )
+                } else {
+                    match.prizePoolList.forEachIndexed { index, tier ->
+                        val rankColor = when (index) {
+                            0 -> ArenaOrange
+                            1 -> ArenaEmerald
+                            else -> ArenaTextSecondary
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ArenaSlate,
+                            border = BorderStroke(
+                                1.dp,
+                                if (index == 0) ArenaOrange.copy(alpha = 0.45f) else ArenaBorder
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("prize_pool_tier_row_${match.id}_$index")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = rankColor.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = "#${index + 1}",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = ChakraPetchFontFamily,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = rankColor,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = tier.rankLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = ArenaTextPrimary
+                                    )
+                                }
+                                Text(
+                                    text = tier.prizeText,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontFamily = ChakraPetchFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = ArenaEmerald
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ArenaOrange,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("close_prize_pool_dialog_button")
+            ) {
+                Text(stringResource(R.string.close_label))
             }
         }
     )

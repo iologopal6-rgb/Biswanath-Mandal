@@ -18,6 +18,7 @@ import com.example.data.repository.ArenaRepository
 import com.example.data.repository.AuthResult
 import com.example.data.repository.PaymentRequestStatus
 import com.example.data.repository.PaymentRequestType
+import com.example.data.repository.PrizePoolTier
 import com.example.data.repository.SessionRole
 import com.example.data.repository.TicketStatus
 import com.example.data.repository.TransactionType
@@ -129,6 +130,12 @@ private class FakeArenaDao : ArenaDao {
         matchesFlow.value = matchesFlow.value.map { if (it.id == match.id) match else it }
     }
 
+    override suspend fun updateTournamentPrizePool(matchId: Int, prizePool: Int, prizeBreakdown: String) {
+        matchesFlow.value = matchesFlow.value.map {
+            if (it.id == matchId) it.copy(prizePool = prizePool, prizeBreakdown = prizeBreakdown) else it
+        }
+    }
+
     override suspend fun deleteMatchById(matchId: Int) {
         matchesFlow.value = matchesFlow.value.filterNot { it.id == matchId }
     }
@@ -139,6 +146,9 @@ private class FakeArenaDao : ArenaDao {
 
     override fun observeRegistrationsForPlayer(playerId: Long): Flow<List<MatchRegistrationEntity>> =
         registrationsFlow.map { list -> list.filter { it.playerId == playerId } }
+
+    override fun observeAllRegistrations(): Flow<List<MatchRegistrationEntity>> =
+        registrationsFlow.map { list -> list.sortedByDescending { it.joinedAtMillis } }
 
     override suspend fun getRegistration(playerId: Long, matchId: Int): MatchRegistrationEntity? =
         registrationsFlow.value.firstOrNull { it.playerId == playerId && it.matchId == matchId }
@@ -164,6 +174,21 @@ private class FakeArenaDao : ArenaDao {
     override suspend fun insertTransaction(transaction: WalletTransactionEntity) {
         val next = transaction.copy(id = txSeq++)
         txFlow.value = listOf(next) + txFlow.value
+    }
+
+    override suspend fun getLegacyWelcomeBonusTransactions(): List<WalletTransactionEntity> =
+        txFlow.value.filter {
+            it.title == "ওয়েলকাম বোনাস (Demo)" || it.subtitle == "শুরু করার জন্য ফ্রি ডেমো কয়েন"
+        }
+
+    override suspend fun deleteTransactionById(txId: Long) {
+        txFlow.value = txFlow.value.filterNot { it.id == txId }
+    }
+
+    override suspend fun clampDeductPlayerBalance(playerId: Long, amount: Int) {
+        playersFlow.value = playersFlow.value.map { p ->
+            if (p.id == playerId) p.copy(balance = (p.balance - amount).coerceAtLeast(0)) else p
+        }
     }
 
     override fun observePaymentRequestsForPlayer(playerId: Long): Flow<List<CoinPaymentRequestEntity>> =
@@ -220,7 +245,7 @@ class ArenaRepositoryTest {
         val playerSession = repo.session.first()
         assertEquals(SessionRole.PLAYER, playerSession.role)
         assertEquals("Sajib", playerSession.activePlayer?.displayName)
-        assertEquals(100, playerSession.activePlayer?.balance)
+        assertEquals(0, playerSession.activePlayer?.balance)
 
         // Duplicate account blocked
         assertEquals(
@@ -255,7 +280,12 @@ class ArenaRepositoryTest {
         val player = repo.session.first().activePlayer
         assertNotNull(player)
         val playerId = player!!.id
-        assertEquals(100, player.balance)
+        assertEquals(0, player.balance)
+
+        assertEquals(AuthResult.Success, repo.loginAdmin("Biswanath@123"))
+        repo.addCoinsToPlayerAccount(playerId, 100, "Test match coins")
+        assertEquals(AuthResult.Success, repo.loginDemoPlayer())
+        assertEquals(100, repo.session.first().activePlayer!!.balance)
 
         val matches = repo.observeMatchesForPlayer(playerId).first()
         assertEquals(3, matches.size)
@@ -275,6 +305,15 @@ class ArenaRepositoryTest {
         val txs = repo.observeTransactionsForPlayer(playerId).first()
         assertEquals(TransactionType.ENTRY_FEE, txs.first().type)
         assertEquals(-20, txs.first().amount)
+
+        val adminJoinedList = repo.allJoinedPlayers.first()
+        assertEquals(1, adminJoinedList.size)
+        assertEquals("Player_One", adminJoinedList.first().playerName)
+        assertEquals("FF_PRO_99", adminJoinedList.first().gameId)
+        assertEquals(bermuda.title, adminJoinedList.first().matchTitle)
+
+        val adminPlayersList = repo.allPlayers.first()
+        assertTrue(adminPlayersList.any { it.displayName == "Player_One" && it.ffUid == "2489104821" })
     }
 
     @Test
@@ -284,11 +323,9 @@ class ArenaRepositoryTest {
         repo.loginDemoPlayer()
         val demoPlayer = repo.session.first().activePlayer!!
 
+        assertEquals(0, demoPlayer.balance)
+
         // Enforce minimum deposit (₹5) and minimum withdraw (₹50)
-        assertEquals(
-            DepositOutcome.BELOW_MINIMUM,
-            repo.depositDemoCoins(demoPlayer.id, 4)
-        )
         assertEquals(
             DepositOutcome.BELOW_MINIMUM,
             repo.submitCoinDepositRequest(
@@ -317,11 +354,6 @@ class ArenaRepositoryTest {
             WithdrawOutcome.INSUFFICIENT_BALANCE,
             repo.requestWithdraw(demoPlayer.id, demoPlayer.displayName, 500, "player@ybl")
         )
-        assertEquals(
-            WithdrawOutcome.SUCCESS,
-            repo.requestWithdraw(demoPlayer.id, demoPlayer.displayName, 50, "player@ybl")
-        )
-        assertEquals(50, repo.session.first().activePlayer!!.balance)
 
         // Switch to Admin
         assertEquals(AuthResult.Success, repo.loginAdmin("Biswanath@123"))
@@ -332,12 +364,12 @@ class ArenaRepositoryTest {
             ArenaConfig(
                 receiveUpiId = "biswanath@upi",
                 receiveMobileNumber = "01811-223344",
-                receiveNote = "সেন্ড মানি করে রেফারেন্স দিন",
+                receiveNote = "Send money and enter reference ID",
                 qrEnabled = true,
                 qrLabel = "Biswanath Pay",
                 supportHelpline = "+880 1811-223344",
                 supportEmail = "help@ffarena.demo",
-                supportHours = "সকাল ৯টা - রাত ১২টা"
+                supportHours = "9:00 AM - 12:00 AM"
             )
         )
         assertEquals("biswanath@upi", repo.config.first().receiveUpiId)
@@ -347,7 +379,7 @@ class ArenaRepositoryTest {
         repo.createTournament(
             title = "Kalahari Evening Clash",
             mode = "SOLO",
-            timeLabel = "আজ সন্ধ্যা ৭:০০ টা",
+            timeLabel = "Today 7:00 PM",
             entryFee = 25,
             prizePool = 700,
             perKill = 12,
@@ -360,7 +392,7 @@ class ArenaRepositoryTest {
         repo.updateTournamentScheduleAndInfo(
             match = created,
             newTitle = created.title,
-            newTimeLabel = "আজ রাত ১০:০০ টা",
+            newTimeLabel = "Today 10:00 PM",
             newEntryFee = 30,
             newPrizePool = 800,
             newPerKill = 15,
@@ -368,28 +400,44 @@ class ArenaRepositoryTest {
             newRoomId = "665544",
             newRoomPass = "NEWPASS"
         )
-        assertEquals("আজ রাত ১০:০০ টা", repo.adminMatches.first().first { it.id == created.id }.timeLabel)
+        assertEquals("Today 10:00 PM", repo.adminMatches.first().first { it.id == created.id }.timeLabel)
 
-        // Direct admin coin add
-        repo.addCoinsToPlayerAccount(demoPlayer.id, 100, "বোনাস কয়েন")
+        // Direct admin coin add (+100) and approve deposit (+250) -> 350
+        repo.addCoinsToPlayerAccount(demoPlayer.id, 100, "Bonus coins")
 
-        // Verify player's withdraw UPI ID is visible in Admin payment requests
-        val requests = repo.allPaymentRequests.first()
-        val depositReq = requests.first { it.requestType == PaymentRequestType.DEPOSIT }
-        val withdrawReq = requests.first { it.requestType == PaymentRequestType.WITHDRAW }
-        assertEquals("player@ybl", withdrawReq.paymentAccount)
-
-        // Approve deposit (+250) and reject withdraw (refund +50)
+        val depositReq = repo.allPaymentRequests.first().first {
+            it.requestType == PaymentRequestType.DEPOSIT
+        }
         repo.processPaymentRequest(depositReq.id, approve = true, adminNote = "Verified")
+        assertEquals(
+            PaymentRequestStatus.APPROVED,
+            repo.allPaymentRequests.first().first { it.id == depositReq.id }.status
+        )
+
+        // Login back as demo player and submit withdraw of ₹50 (350 -> 300)
+        assertEquals(AuthResult.Success, repo.loginDemoPlayer())
+        assertEquals(350, repo.session.first().activePlayer!!.balance)
+        assertEquals(
+            WithdrawOutcome.SUCCESS,
+            repo.requestWithdraw(demoPlayer.id, demoPlayer.displayName, 50, "player@ybl")
+        )
+        assertEquals(300, repo.session.first().activePlayer!!.balance)
+
+        // Switch back to Admin: verify player's withdraw UPI ID is visible and reject withdraw (refund +50)
+        assertEquals(AuthResult.Success, repo.loginAdmin("Biswanath@123"))
+        val withdrawReq = repo.allPaymentRequests.first().first {
+            it.requestType == PaymentRequestType.WITHDRAW
+        }
+        assertEquals("player@ybl", withdrawReq.paymentAccount)
         repo.processPaymentRequest(withdrawReq.id, approve = false, adminNote = "Invalid UPI")
+        assertEquals(
+            PaymentRequestStatus.REJECTED,
+            repo.allPaymentRequests.first().first { it.id == withdrawReq.id }.status
+        )
 
-        val refreshedRequests = repo.allPaymentRequests.first()
-        assertEquals(PaymentRequestStatus.APPROVED, refreshedRequests.first { it.id == depositReq.id }.status)
-        assertEquals(PaymentRequestStatus.REJECTED, refreshedRequests.first { it.id == withdrawReq.id }.status)
-
-        // Login back as demo player: 50 + 100 (admin add) + 250 (approved deposit) + 50 (refund) = 450
-        repo.loginDemoPlayer()
-        assertEquals(450, repo.session.first().activePlayer!!.balance)
+        // Login back as demo player: 300 + 50 (refund) = 350
+        assertEquals(AuthResult.Success, repo.loginDemoPlayer())
+        assertEquals(350, repo.session.first().activePlayer!!.balance)
     }
 
     @Test
@@ -402,8 +450,8 @@ class ArenaRepositoryTest {
         repo.submitSupportTicket(
             playerId = demoPlayer.id,
             playerName = demoPlayer.displayName,
-            topic = "পেমেন্ট / কয়েন সমস্যা",
-            message = "বিকাশ পেমেন্ট করার পর কয়েন যোগ হয়নি।"
+            topic = "Payments & Coins",
+            message = "Coins were not credited after payment."
         )
 
         val playerTickets = repo.observeTicketsForPlayer(demoPlayer.id).first()
@@ -413,13 +461,13 @@ class ArenaRepositoryTest {
         repo.loginAdmin("Biswanath@123")
         repo.replySupportTicket(
             ticketId = playerTickets.first().id,
-            reply = "আপনার কয়েন যোগ করে দেওয়া হয়েছে।",
+            reply = "Your coins have been added to your account.",
             markResolved = true
         )
 
         val updatedTickets = repo.observeTicketsForPlayer(demoPlayer.id).first()
         assertEquals(TicketStatus.RESOLVED, updatedTickets.first().status)
-        assertEquals("আপনার কয়েন যোগ করে দেওয়া হয়েছে।", updatedTickets.first().adminReply)
+        assertEquals("Your coins have been added to your account.", updatedTickets.first().adminReply)
     }
 
     @Test
@@ -429,8 +477,19 @@ class ArenaRepositoryTest {
         repo.loginDemoPlayer()
         val demoPlayer = repo.session.first().activePlayer!!
 
-        assertEquals(DepositOutcome.SUCCESS, repo.depositDemoCoins(demoPlayer.id, 5))
-        assertEquals(105, repo.session.first().activePlayer!!.balance)
+        assertEquals(
+            DepositOutcome.BELOW_MINIMUM,
+            repo.submitCoinDepositRequest(demoPlayer.id, demoPlayer.displayName, 4, "UPI", "TXN004")
+        )
+        assertEquals(
+            DepositOutcome.SUCCESS,
+            repo.submitCoinDepositRequest(demoPlayer.id, demoPlayer.displayName, 5, "UPI", "TXN005")
+        )
+        assertEquals(AuthResult.Success, repo.loginAdmin("Biswanath@123"))
+        val req = repo.allPaymentRequests.first().first { it.requestType == PaymentRequestType.DEPOSIT }
+        repo.processPaymentRequest(req.id, approve = true, adminNote = "Verified ₹5")
+        assertEquals(AuthResult.Success, repo.loginDemoPlayer())
+        assertEquals(5, repo.session.first().activePlayer!!.balance)
 
         val qr = QrCodeEncoder.encode("upi://pay?pa=ffarena.pay@upi&pn=FF%20Arena&cu=INR")
         assertTrue(qr.size >= 29)
@@ -443,5 +502,72 @@ class ArenaRepositoryTest {
         assertTrue(qr[qr.size - 4, 3])
         // Mandatory dark module at (size - 8, 8)
         assertTrue(qr[qr.size - 8, 8])
+    }
+
+    @Test
+    fun `welcome bonus is off for new accounts and legacy welcome bonuses are cleared`() = runBlocking {
+        val dao = FakeArenaDao()
+        val legacyPlayerId = dao.insertPlayer(
+            PlayerAccountEntity(
+                displayName = "LegacyPlayer",
+                identifier = "legacy1",
+                ffUid = "11223344",
+                passwordSalt = "salt",
+                passwordHash = "hash",
+                balance = 100
+            )
+        )
+        dao.insertTransaction(
+            WalletTransactionEntity(
+                playerId = legacyPlayerId,
+                title = "ওয়েলকাম বোনাস (Demo)",
+                subtitle = "শুরু করার জন্য ফ্রি ডেমো কয়েন",
+                amount = 100,
+                type = "DEPOSIT"
+            )
+        )
+
+        val repo = ArenaRepository(dao)
+        repo.ensureSeeded()
+
+        val legacyPlayer = dao.getPlayerById(legacyPlayerId)!!
+        assertEquals(0, legacyPlayer.balance)
+        assertTrue(repo.observeTransactionsForPlayer(legacyPlayerId).first().isEmpty())
+
+        assertEquals(AuthResult.Success, repo.registerPlayer("NewPlayer", "newplayer", "99887766", "pass123"))
+        val newPlayer = repo.session.first().activePlayer!!
+        assertEquals(0, newPlayer.balance)
+        assertTrue(repo.observeTransactionsForPlayer(newPlayer.id).first().isEmpty())
+    }
+
+    @Test
+    fun `tournament prize pool list is exposed to players and editable by admin`() = runBlocking {
+        val repo = ArenaRepository(FakeArenaDao())
+        repo.ensureSeeded()
+
+        val initialMatches = repo.adminMatches.first()
+        val bermuda = initialMatches.first { it.id == 1 }
+        assertTrue(bermuda.prizePoolList.isNotEmpty())
+        assertEquals("1st Place (Booyah)", bermuda.prizePoolList.first().rankLabel)
+
+        repo.loginAdmin("Biswanath@123")
+        repo.updateTournamentPrizePoolList(
+            matchId = bermuda.id,
+            newPrizePool = 1000,
+            tiers = listOf(
+                PrizePoolTier("1st Place (Booyah)", "500"),
+                PrizePoolTier("2nd Place", "₹300"),
+                PrizePoolTier("3rd Place", "₹200")
+            )
+        )
+
+        repo.loginDemoPlayer()
+        val demoId = repo.session.first().activePlayer!!.id
+        val updatedBermuda = repo.observeMatchesForPlayer(demoId).first().first { it.id == 1 }
+        assertEquals(1000, updatedBermuda.prizePool)
+        assertEquals(3, updatedBermuda.prizePoolList.size)
+        assertEquals("₹500", updatedBermuda.prizePoolList[0].prizeText)
+        assertEquals("2nd Place", updatedBermuda.prizePoolList[1].rankLabel)
+        assertEquals("₹200", updatedBermuda.prizePoolList[2].prizeText)
     }
 }

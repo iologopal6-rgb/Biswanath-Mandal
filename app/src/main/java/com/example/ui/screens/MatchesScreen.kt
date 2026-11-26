@@ -29,6 +29,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.repository.TournamentMatch
 import com.example.ui.components.MatchCard
+import com.example.ui.components.PrizePoolListDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.state.MatchModeFilter
 import com.example.ui.theme.ArenaBorder
@@ -63,6 +68,8 @@ fun MatchesScreen(
     onCopyFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var prizePoolMatchId by rememberSaveable { mutableStateOf<Int?>(null) }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -98,7 +105,8 @@ fun MatchesScreen(
                 MatchCard(
                     match = match,
                     onJoinClick = { onJoinClick(match) },
-                    onCopyFeedback = onCopyFeedback
+                    onCopyFeedback = onCopyFeedback,
+                    onPrizePoolClick = { prizePoolMatchId = match.id }
                 )
             }
 
@@ -106,6 +114,14 @@ fun MatchesScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
         }
+    }
+
+    val selectedPrizeMatch = prizePoolMatchId?.let { id -> matches.firstOrNull { it.id == id } }
+    if (selectedPrizeMatch != null) {
+        PrizePoolListDialog(
+            match = selectedPrizeMatch,
+            onDismiss = { prizePoolMatchId = null }
+        )
     }
 }
 

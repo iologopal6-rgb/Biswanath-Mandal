@@ -93,10 +93,10 @@ fun CustomerCareScreen(
 ) {
     val clipboardManager = LocalClipboardManager.current
     val topics = listOf(
-        "পেমেন্ট ও কয়েন",
-        "রুম আইডি/পাসওয়ার্ড",
-        "অ্যাকাউন্ট/লগইন",
-        "অন্যান্য"
+        "Payments & Coins",
+        "Room ID / Password",
+        "Account / Login",
+        "Other"
     )
     var selectedTopic by rememberSaveable { mutableStateOf(topics.first()) }
     var messageInput by rememberSaveable { mutableStateOf("") }
@@ -476,9 +476,9 @@ private fun PlayerSupportTicketCard(ticket: SupportTicket) {
 @Composable
 private fun FaqSectionCard() {
     val faqs = listOf(
-        "কয়েন অ্যাড হতে কত সময় লাগে?" to "পেমেন্ট রিসিভ অ্যাকাউন্টে টাকা পাঠিয়ে Transaction ID সহ রিকোয়েস্ট দিলে অ্যাডমিন যাচাই করে আপনার অ্যাকাউন্টে কয়েন অ্যাড করে দেবেন।",
-        "রুম আইডি ও পাসওয়ার্ড কোথায় পাবো?" to "ম্যাচে জয়েন করার পর 'আমার ম্যাচ' ট্যাবে অথবা ম্যাচ কার্ডেই Room ID ও Password দেখতে পাবেন এবং এক ক্লিকে কপি করতে পারবেন।",
-        "উইথড্র রিকোয়েস্ট কতক্ষণে সম্পন্ন হয়?" to "সঠিক UPI ID বা মোবাইল নম্বর দিয়ে উইথড্র রিকোয়েস্ট পাঠালে অ্যাডমিন রিভিউ করে পেমেন্ট সম্পন্ন করবেন।"
+        "How long does it take to add coins?" to "Send money to the payment receive account and submit a request with the Transaction ID. An admin will verify it and credit the coins to your account.",
+        "Where do I find the Room ID & Password?" to "After joining a match, you can view and copy the Room ID and Password in one tap from the My Matches tab or directly on the match card.",
+        "How long does a withdraw request take?" to "Submit a withdraw request with a valid UPI ID or mobile number, and an admin will review and process your payout."
     )
 
     Card(

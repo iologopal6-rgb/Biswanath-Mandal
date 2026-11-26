@@ -2,6 +2,7 @@ package com.example.ui.state
 
 import com.example.data.repository.ArenaConfig
 import com.example.data.repository.CoinPaymentRequest
+import com.example.data.repository.JoinedPlayerRecord
 import com.example.data.repository.PlayerAccount
 import com.example.data.repository.SupportTicket
 import com.example.data.repository.TournamentMatch
@@ -49,13 +50,13 @@ sealed interface ArenaUiStatus {
         val config: ArenaConfig,
         val matches: List<TournamentMatch>,
         val players: List<PlayerAccount>,
+        val joinedPlayers: List<JoinedPlayerRecord>,
         val paymentRequests: List<CoinPaymentRequest>,
         val supportTickets: List<SupportTicket>
     ) : ArenaUiStatus
 }
 
 data class WalletFormState(
-    val addAmountText: String = "",
     val requestAmountText: String = "",
     val requestMethod: String = "UPI",
     val requestReferenceText: String = "",

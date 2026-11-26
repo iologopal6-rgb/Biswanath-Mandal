@@ -53,7 +53,8 @@ data class TournamentMatchEntity(
     val maxSlots: Int,
     val roomId: String,
     val roomPass: String,
-    val mapKey: String
+    val mapKey: String,
+    val prizeBreakdown: String = ""
 )
 
 @Entity(

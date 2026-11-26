@@ -12,6 +12,9 @@ import com.example.data.local.WithdrawOutcome
 import com.example.data.repository.ArenaConfig
 import com.example.data.repository.ArenaRepository
 import com.example.data.repository.AuthResult
+import com.example.data.repository.JoinedPlayerRecord
+import com.example.data.repository.PlayerAccount
+import com.example.data.repository.PrizePoolTier
 import com.example.data.repository.SessionRole
 import com.example.data.repository.TournamentMatch
 import com.example.data.repository.TransactionType
@@ -63,20 +66,29 @@ class ArenaViewModel(
                 ArenaUiStatus.Unauthenticated(config = config)
             }
 
-            SessionRole.ADMIN -> combine(
-                repository.config,
-                repository.adminMatches,
-                repository.allPlayers,
-                repository.allPaymentRequests,
-                repository.allSupportTickets
-            ) { config, matches, players, requests, tickets ->
-                ArenaUiStatus.AdminReady(
-                    config = config,
-                    matches = matches,
-                    players = players,
-                    paymentRequests = requests,
-                    supportTickets = tickets
-                )
+            SessionRole.ADMIN -> {
+                val rosterFlow = combine(
+                    repository.adminMatches,
+                    repository.allPlayers,
+                    repository.allJoinedPlayers
+                ) { matches, players, joinedPlayers ->
+                    AdminRosterBundle(matches, players, joinedPlayers)
+                }
+                combine(
+                    repository.config,
+                    rosterFlow,
+                    repository.allPaymentRequests,
+                    repository.allSupportTickets
+                ) { config, roster, requests, tickets ->
+                    ArenaUiStatus.AdminReady(
+                        config = config,
+                        matches = roster.matches,
+                        players = roster.players,
+                        joinedPlayers = roster.joinedPlayers,
+                        paymentRequests = requests,
+                        supportTickets = tickets
+                    )
+                }
             }
 
             SessionRole.PLAYER -> {
@@ -291,36 +303,6 @@ class ArenaViewModel(
         }
     }
 
-    fun onAddAmountChanged(input: String) {
-        val digitsOnly = input.filter { it.isDigit() }.take(6)
-        _walletForm.update { it.copy(addAmountText = digitsOnly) }
-    }
-
-    fun onPresetAddAmount(amount: Int) {
-        _walletForm.update { it.copy(addAmountText = amount.toString()) }
-    }
-
-    fun onAddMoneyClicked() {
-        val currentState = uiStatus.value as? ArenaUiStatus.PlayerReady ?: return
-        val amount = _walletForm.value.addAmountText.toIntOrNull()
-        if (amount == null || amount < ArenaRepository.MIN_DEPOSIT_RUPEES) {
-            _events.tryEmit(ArenaEvent.ShowMessage(application.getString(R.string.msg_min_deposit_error)))
-            return
-        }
-        viewModelScope.launch {
-            when (repository.depositDemoCoins(currentState.player.id, amount)) {
-                DepositOutcome.SUCCESS -> {
-                    _walletForm.update { it.copy(addAmountText = "") }
-                    _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.msg_add_success, amount)))
-                }
-                DepositOutcome.BELOW_MINIMUM -> {
-                    _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.msg_min_deposit_error)))
-                }
-                DepositOutcome.INVALID_REFERENCE -> Unit
-            }
-        }
-    }
-
     fun onRequestAmountChanged(input: String) {
         val digitsOnly = input.filter { it.isDigit() }.take(6)
         _walletForm.update { it.copy(requestAmountText = digitsOnly) }
@@ -453,7 +435,8 @@ class ArenaViewModel(
         maxSlots: Int,
         roomId: String,
         roomPass: String,
-        mapKey: String
+        mapKey: String,
+        prizePoolList: List<PrizePoolTier> = emptyList()
     ) {
         if (title.isBlank() || timeLabel.isBlank() || maxSlots <= 0) {
             _events.tryEmit(ArenaEvent.ShowMessage(application.getString(R.string.auth_fill_all_fields)))
@@ -470,7 +453,8 @@ class ArenaViewModel(
                 maxSlots = maxSlots.coerceAtLeast(2),
                 roomId = roomId.ifBlank { "TBD" },
                 roomPass = roomPass.ifBlank { "TBD" },
-                mapKey = mapKey
+                mapKey = mapKey,
+                prizePoolList = prizePoolList
             )
             _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.admin_tournament_created)))
         }
@@ -485,7 +469,8 @@ class ArenaViewModel(
         newPerKill: Int,
         newMaxSlots: Int,
         newRoomId: String,
-        newRoomPass: String
+        newRoomPass: String,
+        newPrizePoolList: List<PrizePoolTier> = match.prizePoolList
     ) {
         if (newTitle.isBlank() || newTimeLabel.isBlank() || newMaxSlots <= 0) {
             _events.tryEmit(ArenaEvent.ShowMessage(application.getString(R.string.auth_fill_all_fields)))
@@ -501,9 +486,21 @@ class ArenaViewModel(
                 newPerKill = newPerKill.coerceAtLeast(0),
                 newMaxSlots = newMaxSlots.coerceAtLeast(2),
                 newRoomId = newRoomId.ifBlank { "TBD" },
-                newRoomPass = newRoomPass.ifBlank { "TBD" }
+                newRoomPass = newRoomPass.ifBlank { "TBD" },
+                newPrizePoolList = newPrizePoolList
             )
             _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.admin_tournament_saved)))
+        }
+    }
+
+    fun onAdminUpdatePrizePoolList(
+        matchId: Int,
+        newPrizePool: Int,
+        tiers: List<PrizePoolTier>
+    ) {
+        viewModelScope.launch {
+            repository.updateTournamentPrizePoolList(matchId, newPrizePool, tiers)
+            _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.admin_prize_pool_saved)))
         }
     }
 
@@ -560,6 +557,12 @@ class ArenaViewModel(
         val transactions: List<com.example.data.repository.WalletTransaction>,
         val requests: List<com.example.data.repository.CoinPaymentRequest>,
         val tickets: List<com.example.data.repository.SupportTicket>
+    )
+
+    private data class AdminRosterBundle(
+        val matches: List<TournamentMatch>,
+        val players: List<PlayerAccount>,
+        val joinedPlayers: List<JoinedPlayerRecord>
     )
 }
 

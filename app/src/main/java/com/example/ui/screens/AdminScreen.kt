@@ -37,6 +37,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -91,13 +96,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.repository.ArenaConfig
 import com.example.data.repository.CoinPaymentRequest
+import com.example.data.repository.JoinedPlayerRecord
 import com.example.data.repository.PaymentRequestStatus
 import com.example.data.repository.PaymentRequestType
 import com.example.data.repository.PlayerAccount
+import com.example.data.repository.PrizePoolTier
 import com.example.data.repository.SupportTicket
 import com.example.data.repository.TicketStatus
 import com.example.data.repository.TournamentMatch
@@ -121,6 +129,9 @@ import com.example.ui.theme.ArenaTextPrimary
 import com.example.ui.theme.ArenaTextSecondary
 import com.example.ui.theme.ChakraPetchFontFamily
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private enum class AdminTab(
     val labelRes: Int,
@@ -128,6 +139,7 @@ private enum class AdminTab(
     val testTag: String
 ) {
     TOURNAMENTS(R.string.admin_tab_tournaments, Icons.Filled.SportsEsports, "admin_tab_tournaments"),
+    PLAYERS(R.string.admin_tab_players, Icons.Filled.Groups, "admin_tab_players"),
     PAYMENTS(R.string.admin_tab_payments, Icons.Filled.AccountBalanceWallet, "admin_tab_payments"),
     SUPPORT(R.string.admin_tab_support, Icons.Filled.SupportAgent, "admin_tab_support")
 }
@@ -146,7 +158,8 @@ fun AdminScreen(
         maxSlots: Int,
         roomId: String,
         roomPass: String,
-        mapKey: String
+        mapKey: String,
+        prizePoolList: List<PrizePoolTier>
     ) -> Unit,
     onUpdateTournament: (
         match: TournamentMatch,
@@ -157,8 +170,10 @@ fun AdminScreen(
         newPerKill: Int,
         newMaxSlots: Int,
         newRoomId: String,
-        newRoomPass: String
+        newRoomPass: String,
+        newPrizePoolList: List<PrizePoolTier>
     ) -> Unit,
+    onUpdatePrizePoolList: (matchId: Int, newPrizePool: Int, tiers: List<PrizePoolTier>) -> Unit,
     onDeleteTournament: (Int) -> Unit,
     onUpdateConfig: (ArenaConfig) -> Unit,
     onAddCoinsToPlayer: (playerId: Long, playerName: String, amount: Int, note: String) -> Unit,
@@ -169,8 +184,10 @@ fun AdminScreen(
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(AdminTab.TOURNAMENTS) }
     var editingMatch by rememberSaveable { mutableStateOf<Int?>(null) }
+    var editingPrizePoolMatchId by rememberSaveable { mutableStateOf<Int?>(null) }
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
 
+    val joinedPlayersCount = state.joinedPlayers.size
     val pendingRequestsCount = state.paymentRequests.count { it.status == PaymentRequestStatus.PENDING }
     val openTicketsCount = state.supportTickets.count { it.status == TicketStatus.OPEN }
 
@@ -242,6 +259,7 @@ fun AdminScreen(
                     ) {
                         AdminTab.entries.forEach { tab ->
                             val badgeCount = when (tab) {
+                                AdminTab.PLAYERS -> joinedPlayersCount
                                 AdminTab.PAYMENTS -> pendingRequestsCount
                                 AdminTab.SUPPORT -> openTicketsCount
                                 else -> 0
@@ -250,7 +268,14 @@ fun AdminScreen(
                                 selected = selectedTab == tab,
                                 onClick = { selectedTab = tab },
                                 icon = { AdminTabIcon(tab, badgeCount) },
-                                label = { Text(stringResource(tab.labelRes), style = MaterialTheme.typography.labelSmall) },
+                                label = {
+                                    Text(
+                                        text = stringResource(tab.labelRes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = ArenaEmerald,
                                     selectedTextColor = ArenaEmerald,
@@ -279,6 +304,7 @@ fun AdminScreen(
                     ) {
                         AdminTab.entries.forEach { tab ->
                             val badgeCount = when (tab) {
+                                AdminTab.PLAYERS -> joinedPlayersCount
                                 AdminTab.PAYMENTS -> pendingRequestsCount
                                 AdminTab.SUPPORT -> openTicketsCount
                                 else -> 0
@@ -287,7 +313,14 @@ fun AdminScreen(
                                 selected = selectedTab == tab,
                                 onClick = { selectedTab = tab },
                                 icon = { AdminTabIcon(tab, badgeCount) },
-                                label = { Text(stringResource(tab.labelRes), style = MaterialTheme.typography.labelSmall) },
+                                label = {
+                                    Text(
+                                        text = stringResource(tab.labelRes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = ArenaEmerald,
                                     selectedTextColor = ArenaEmerald,
@@ -310,9 +343,19 @@ fun AdminScreen(
                     when (selectedTab) {
                         AdminTab.TOURNAMENTS -> AdminTournamentsTab(
                             matches = state.matches,
+                            joinedPlayers = state.joinedPlayers,
                             onCreateClick = { showCreateDialog = true },
                             onEditClick = { editingMatch = it.id },
-                            onDeleteClick = { onDeleteTournament(it.id) }
+                            onEditPrizePoolClick = { editingPrizePoolMatchId = it.id },
+                            onDeleteClick = { onDeleteTournament(it.id) },
+                            onCopyFeedback = onCopyFeedback
+                        )
+
+                        AdminTab.PLAYERS -> AdminPlayersTab(
+                            matches = state.matches,
+                            players = state.players,
+                            joinedPlayers = state.joinedPlayers,
+                            onCopyFeedback = onCopyFeedback
                         )
 
                         AdminTab.PAYMENTS -> AdminPaymentsTab(
@@ -356,6 +399,15 @@ fun AdminScreen(
             onUpdate = onUpdateTournament
         )
     }
+
+    val prizePoolMatchToEdit = editingPrizePoolMatchId?.let { id -> state.matches.firstOrNull { it.id == id } }
+    if (prizePoolMatchToEdit != null) {
+        PrizePoolEditorDialog(
+            match = prizePoolMatchToEdit,
+            onDismiss = { editingPrizePoolMatchId = null },
+            onSave = onUpdatePrizePoolList
+        )
+    }
 }
 
 @Composable
@@ -379,10 +431,15 @@ private fun AdminTabIcon(tab: AdminTab, badgeCount: Int) {
 @Composable
 private fun AdminTournamentsTab(
     matches: List<TournamentMatch>,
+    joinedPlayers: List<JoinedPlayerRecord>,
     onCreateClick: () -> Unit,
     onEditClick: (TournamentMatch) -> Unit,
-    onDeleteClick: (TournamentMatch) -> Unit
+    onEditPrizePoolClick: (TournamentMatch) -> Unit,
+    onDeleteClick: (TournamentMatch) -> Unit,
+    onCopyFeedback: (String) -> Unit
 ) {
+    val clipboardManager = LocalClipboardManager.current
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -408,6 +465,9 @@ private fun AdminTournamentsTab(
         }
 
         items(items = matches, key = { it.id }) { match ->
+            val matchJoined = joinedPlayers.filter { it.matchId == match.id }
+            var showJoinedList by rememberSaveable(match.id) { mutableStateOf(false) }
+
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = ArenaCard),
@@ -464,9 +524,100 @@ private fun AdminTournamentsTab(
                         color = ArenaTextMuted
                     )
 
+                    if (matchJoined.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { showJoinedList = !showJoinedList },
+                            border = BorderStroke(1.dp, ArenaEmerald.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ArenaEmerald),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("admin_toggle_match_players_${match.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Groups,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = if (showJoinedList) {
+                                    stringResource(R.string.admin_hide_joined_players)
+                                } else {
+                                    stringResource(R.string.admin_view_joined_players, matchJoined.size)
+                                },
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Icon(
+                                imageVector = if (showJoinedList) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        if (showJoinedList) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ArenaObsidian.copy(alpha = 0.6f),
+                                border = BorderStroke(1.dp, ArenaBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    matchJoined.forEachIndexed { idx, record ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${idx + 1}. ${record.playerName}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = ArenaTextPrimary
+                                                )
+                                                Text(
+                                                    text = "Game ID: ${record.gameId}",
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontFamily = ChakraPetchFontFamily,
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    color = ArenaEmerald
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    clipboardManager.setText(AnnotatedString(record.gameId))
+                                                    onCopyFeedback("Game ID (${record.gameId})")
+                                                },
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.ContentCopy,
+                                                    contentDescription = stringResource(R.string.cd_copy),
+                                                    tint = ArenaEmerald,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        if (idx < matchJoined.lastIndex) {
+                                            HorizontalDivider(color = ArenaBorder.copy(alpha = 0.5f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = { onEditClick(match) },
@@ -481,8 +632,31 @@ private fun AdminTournamentsTab(
                                 .testTag("admin_edit_match_${match.id}")
                         ) {
                             Icon(imageVector = Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(stringResource(R.string.admin_edit_tournament), style = MaterialTheme.typography.labelMedium)
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text(
+                                text = stringResource(R.string.admin_edit_tournament),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { onEditPrizePoolClick(match) },
+                            border = BorderStroke(1.dp, ArenaOrange),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ArenaOrange),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("admin_edit_prize_pool_${match.id}")
+                        ) {
+                            Icon(imageVector = Icons.Filled.EmojiEvents, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text(
+                                text = stringResource(R.string.admin_edit_prize_pool),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
                         }
 
                         OutlinedButton(
@@ -496,6 +670,462 @@ private fun AdminTournamentsTab(
                         ) {
                             Icon(imageVector = Icons.Filled.DeleteOutline, contentDescription = stringResource(R.string.admin_delete_tournament))
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class AdminPlayersViewMode {
+    MATCH_JOINED,
+    ALL_APP_PLAYERS
+}
+
+@Composable
+private fun AdminPlayersTab(
+    matches: List<TournamentMatch>,
+    players: List<PlayerAccount>,
+    joinedPlayers: List<JoinedPlayerRecord>,
+    onCopyFeedback: (String) -> Unit
+) {
+    var viewMode by rememberSaveable { mutableStateOf(AdminPlayersViewMode.MATCH_JOINED) }
+    var selectedMatchId by rememberSaveable { mutableStateOf<Int?>(null) }
+
+    val filteredJoined = if (selectedMatchId == null) {
+        joinedPlayers
+    } else {
+        joinedPlayers.filter { it.matchId == selectedMatchId }
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 640.dp)
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionHeader(
+                    title = if (viewMode == AdminPlayersViewMode.MATCH_JOINED) {
+                        stringResource(R.string.admin_joined_players_title, filteredJoined.size)
+                    } else {
+                        stringResource(R.string.admin_app_players_title, players.size)
+                    }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = viewMode == AdminPlayersViewMode.MATCH_JOINED,
+                        onClick = { viewMode = AdminPlayersViewMode.MATCH_JOINED },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.admin_players_filter_match_joined, joinedPlayers.size),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = ArenaCard,
+                            labelColor = ArenaTextMuted,
+                            selectedContainerColor = ArenaEmerald,
+                            selectedLabelColor = ArenaObsidian
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = viewMode == AdminPlayersViewMode.MATCH_JOINED,
+                            borderColor = ArenaBorder,
+                            selectedBorderColor = ArenaEmerald
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("admin_players_mode_joined")
+                    )
+
+                    FilterChip(
+                        selected = viewMode == AdminPlayersViewMode.ALL_APP_PLAYERS,
+                        onClick = { viewMode = AdminPlayersViewMode.ALL_APP_PLAYERS },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.admin_players_filter_all_app, players.size),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = ArenaCard,
+                            labelColor = ArenaTextMuted,
+                            selectedContainerColor = ArenaOrange,
+                            selectedLabelColor = Color.White
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = viewMode == AdminPlayersViewMode.ALL_APP_PLAYERS,
+                            borderColor = ArenaBorder,
+                            selectedBorderColor = ArenaOrange
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("admin_players_mode_all")
+                    )
+                }
+
+                if (viewMode == AdminPlayersViewMode.MATCH_JOINED && matches.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedMatchId == null,
+                            onClick = { selectedMatchId = null },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.admin_all_matches_filter),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = ArenaSlate,
+                                labelColor = ArenaTextMuted,
+                                selectedContainerColor = ArenaOrange,
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("admin_joined_match_filter_all")
+                        )
+
+                        matches.forEach { match ->
+                            val selected = selectedMatchId == match.id
+                            FilterChip(
+                                selected = selected,
+                                onClick = { selectedMatchId = match.id },
+                                label = {
+                                    Text(
+                                        text = match.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = ArenaSlate,
+                                    labelColor = ArenaTextMuted,
+                                    selectedContainerColor = ArenaOrange,
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("admin_joined_match_filter_${match.id}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (viewMode == AdminPlayersViewMode.MATCH_JOINED) {
+            if (filteredJoined.isEmpty()) {
+                item {
+                    AdminEmptyPlayersCard(message = stringResource(R.string.admin_no_joined_players))
+                }
+            } else {
+                items(items = filteredJoined, key = { "joined_${it.registrationId}" }) { record ->
+                    AdminJoinedPlayerCard(
+                        record = record,
+                        onCopyGameId = { gameId ->
+                            onCopyFeedback("Game ID ($gameId)")
+                        }
+                    )
+                }
+            }
+        } else {
+            if (players.isEmpty()) {
+                item {
+                    AdminEmptyPlayersCard(message = stringResource(R.string.admin_no_app_players))
+                }
+            } else {
+                items(items = players, key = { "player_${it.id}" }) { player ->
+                    AdminAppPlayerCard(
+                        player = player,
+                        onCopyGameId = { gameId ->
+                            onCopyFeedback("Game ID ($gameId)")
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminEmptyPlayersCard(message: String) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = ArenaCard),
+        border = BorderStroke(1.dp, ArenaBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Groups,
+                contentDescription = null,
+                tint = ArenaTextMuted,
+                modifier = Modifier.size(34.dp)
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = ArenaTextMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun AdminJoinedPlayerCard(
+    record: JoinedPlayerRecord,
+    onCopyGameId: (String) -> Unit
+) {
+    val clipboardManager = LocalClipboardManager.current
+    val formattedDate = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
+        .format(Date(record.joinedAtMillis))
+
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = ArenaCard),
+        border = BorderStroke(1.dp, ArenaEmerald.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_joined_player_card_${record.registrationId}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Person,
+                        contentDescription = null,
+                        tint = ArenaOrange,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = record.playerName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ArenaTextPrimary
+                        )
+                        if (record.playerIdentifier.isNotBlank()) {
+                            Text(
+                                text = stringResource(R.string.admin_player_account_label, record.playerIdentifier),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ArenaTextMuted
+                            )
+                        }
+                    }
+                }
+                Surface(shape = RoundedCornerShape(6.dp), color = ArenaOrangeContainer) {
+                    Text(
+                        text = record.matchTitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ArenaOrange,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (record.matchTimeLabel.isNotBlank()) {
+                Text(
+                    text = "${record.matchTimeLabel} • $formattedDate",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ArenaTextSecondary
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = ArenaEmeraldSurface,
+                border = BorderStroke(1.dp, ArenaEmerald.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.admin_player_game_id_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ArenaEmerald
+                        )
+                        Text(
+                            text = record.gameId,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = ChakraPetchFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = Color.White,
+                            modifier = Modifier.testTag("admin_joined_game_id_${record.registrationId}")
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(record.gameId))
+                            onCopyGameId(record.gameId)
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("admin_copy_joined_game_id_${record.registrationId}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = stringResource(R.string.cd_copy),
+                            tint = ArenaEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminAppPlayerCard(
+    player: PlayerAccount,
+    onCopyGameId: (String) -> Unit
+) {
+    val clipboardManager = LocalClipboardManager.current
+    val formattedDate = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
+        .format(Date(player.createdAtMillis))
+
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = ArenaCard),
+        border = BorderStroke(1.dp, ArenaBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_app_player_card_${player.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Person,
+                        contentDescription = null,
+                        tint = ArenaEmerald,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = player.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ArenaTextPrimary
+                        )
+                        Text(
+                            text = "${stringResource(R.string.admin_player_account_label, player.identifier)} • $formattedDate",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ArenaTextMuted
+                        )
+                    }
+                }
+                Surface(shape = RoundedCornerShape(6.dp), color = ArenaEmeraldSurface) {
+                    Text(
+                        text = "₹${player.balance}",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = ChakraPetchFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = ArenaEmerald,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = ArenaObsidian.copy(alpha = 0.6f),
+                border = BorderStroke(1.dp, ArenaBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.admin_player_game_id_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ArenaTextMuted
+                        )
+                        Text(
+                            text = player.ffUid,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = ChakraPetchFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = Color.White,
+                            modifier = Modifier.testTag("admin_app_game_id_${player.id}")
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(player.ffUid))
+                            onCopyGameId(player.ffUid)
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("admin_copy_app_game_id_${player.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = stringResource(R.string.cd_copy),
+                            tint = ArenaOrange,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -965,7 +1595,7 @@ private fun AdminPaymentRequestCard(
 ) {
     val clipboardManager = LocalClipboardManager.current
     val isWithdraw = request.requestType == PaymentRequestType.WITHDRAW
-    val typeLabel = if (isWithdraw) "উইথড্র" else "কয়েন অ্যাড"
+    val typeLabel = if (isWithdraw) "Withdraw" else "Coin Add"
     val (statusLabel, statusBg, statusColor) = when (request.status) {
         PaymentRequestStatus.PENDING -> Triple("PENDING", ArenaOrangeContainer, ArenaOrange)
         PaymentRequestStatus.APPROVED -> Triple("APPROVED", ArenaEmeraldSurface, ArenaEmerald)
@@ -1284,7 +1914,7 @@ private fun AdminTicketCard(
 
                 Button(
                     onClick = {
-                        val finalReply = replyText.ifBlank { "সমাধান করা হয়েছে।" }
+                        val finalReply = replyText.ifBlank { "Resolved." }
                         onReply(ticket.id, finalReply, true)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ArenaEmerald, contentColor = ArenaObsidian),

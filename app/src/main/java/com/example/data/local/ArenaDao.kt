@@ -94,6 +94,9 @@ interface ArenaDao {
     @Update
     suspend fun updateMatch(match: TournamentMatchEntity)
 
+    @Query("UPDATE tournament_matches SET prizePool = :prizePool, prizeBreakdown = :prizeBreakdown WHERE id = :matchId")
+    suspend fun updateTournamentPrizePool(matchId: Int, prizePool: Int, prizeBreakdown: String)
+
     @Query("DELETE FROM tournament_matches WHERE id = :matchId")
     suspend fun deleteMatchById(matchId: Int)
 
@@ -102,6 +105,9 @@ interface ArenaDao {
 
     @Query("SELECT * FROM match_registrations WHERE playerId = :playerId")
     fun observeRegistrationsForPlayer(playerId: Long): Flow<List<MatchRegistrationEntity>>
+
+    @Query("SELECT * FROM match_registrations ORDER BY joinedAtMillis DESC, id DESC")
+    fun observeAllRegistrations(): Flow<List<MatchRegistrationEntity>>
 
     @Query("SELECT * FROM match_registrations WHERE playerId = :playerId AND matchId = :matchId LIMIT 1")
     suspend fun getRegistration(playerId: Long, matchId: Int): MatchRegistrationEntity?
@@ -118,6 +124,26 @@ interface ArenaDao {
 
     @Insert
     suspend fun insertTransaction(transaction: WalletTransactionEntity)
+
+    @Query("SELECT * FROM wallet_transactions WHERE title = 'ওয়েলকাম বোনাস (Demo)' OR subtitle = 'শুরু করার জন্য ফ্রি ডেমো কয়েন'")
+    suspend fun getLegacyWelcomeBonusTransactions(): List<WalletTransactionEntity>
+
+    @Query("DELETE FROM wallet_transactions WHERE id = :txId")
+    suspend fun deleteTransactionById(txId: Long)
+
+    @Query("UPDATE player_accounts SET balance = MAX(0, balance - :amount) WHERE id = :playerId")
+    suspend fun clampDeductPlayerBalance(playerId: Long, amount: Int)
+
+    @Transaction
+    suspend fun revokeLegacyWelcomeBonusesAtomic() {
+        val legacyBonuses = getLegacyWelcomeBonusTransactions()
+        for (tx in legacyBonuses) {
+            if (tx.amount > 0) {
+                clampDeductPlayerBalance(tx.playerId, tx.amount)
+            }
+            deleteTransactionById(tx.id)
+        }
+    }
 
     // Coin Payment Requests
     @Query("SELECT * FROM coin_payment_requests WHERE playerId = :playerId ORDER BY createdAtMillis DESC, id DESC")
@@ -264,7 +290,7 @@ interface ArenaDao {
                 insertTransaction(
                     WalletTransactionEntity(
                         playerId = request.playerId,
-                        title = "অ্যাডমিন কয়েন অ্যাপ্রুভ",
+                        title = "Admin Coin Approved",
                         subtitle = "${request.paymentMethod}: ${request.paymentAccount}",
                         amount = request.amount,
                         type = "DEPOSIT"
@@ -278,7 +304,7 @@ interface ArenaDao {
                 insertTransaction(
                     WalletTransactionEntity(
                         playerId = request.playerId,
-                        title = "উইথড্র বাতিল (রিফান্ড)",
+                        title = "Withdraw Rejected (Refund)",
                         subtitle = adminNote.ifBlank { request.paymentAccount },
                         amount = request.amount,
                         type = "DEPOSIT"

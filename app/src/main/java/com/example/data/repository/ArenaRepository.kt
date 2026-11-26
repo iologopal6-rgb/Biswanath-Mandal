@@ -46,13 +46,13 @@ data class PlayerAccount(
 data class ArenaConfig(
     val receiveUpiId: String = "ffarena.pay@upi",
     val receiveMobileNumber: String = "01700-000000 (bKash/Nagad)",
-    val receiveNote: String = "QR কোড স্ক্যান করে বা UPI তে টাকা পাঠিয়ে Transaction ID দিয়ে রিকোয়েস্ট পাঠান (সর্বনিম্ন ₹৫)।",
+    val receiveNote: String = "Scan the QR code or send money via UPI and submit a request with Transaction ID (Min ₹5).",
     val qrEnabled: Boolean = true,
     val qrLabel: String = "FF Arena Official Pay",
     val customQrImagePath: String = "",
     val supportHelpline: String = "+880 1700-112233 (WhatsApp)",
     val supportEmail: String = "support@ffarena.demo",
-    val supportHours: String = "সকাল ১০:০০ - রাত ১১:০০"
+    val supportHours: String = "10:00 AM - 11:00 PM"
 )
 
 data class TournamentMatch(
@@ -69,12 +69,30 @@ data class TournamentMatch(
     val registeredUid: String?,
     val roomId: String,
     val roomPass: String,
-    val mapKey: String
+    val mapKey: String,
+    val prizePoolList: List<PrizePoolTier> = emptyList()
 ) {
     val remainingSlots: Int get() = (maxSlots - joinedSlots).coerceAtLeast(0)
     val fillFraction: Float
         get() = if (maxSlots > 0) (joinedSlots.toFloat() / maxSlots.toFloat()).coerceIn(0f, 1f) else 0f
 }
+
+data class PrizePoolTier(
+    val rankLabel: String,
+    val prizeText: String
+)
+
+data class JoinedPlayerRecord(
+    val registrationId: Long,
+    val playerId: Long,
+    val playerName: String,
+    val playerIdentifier: String,
+    val gameId: String,
+    val matchId: Int,
+    val matchTitle: String,
+    val matchTimeLabel: String,
+    val joinedAtMillis: Long
+)
 
 enum class TransactionType {
     DEPOSIT,
@@ -179,6 +197,30 @@ class ArenaRepository(private val dao: ArenaDao) {
         list.map { it.toDomain(isJoined = false, registeredUid = null) }
     }
 
+    val allJoinedPlayers: Flow<List<JoinedPlayerRecord>> = combine(
+        dao.observeAllRegistrations(),
+        dao.observeAllPlayers(),
+        dao.observeMatches()
+    ) { registrations, players, matches ->
+        val playerMap = players.associateBy { it.id }
+        val matchMap = matches.associateBy { it.id }
+        registrations.map { reg ->
+            val player = playerMap[reg.playerId]
+            val match = matchMap[reg.matchId]
+            JoinedPlayerRecord(
+                registrationId = reg.id,
+                playerId = reg.playerId,
+                playerName = player?.displayName ?: "Player #${reg.playerId}",
+                playerIdentifier = player?.identifier ?: "",
+                gameId = reg.registeredUid,
+                matchId = reg.matchId,
+                matchTitle = match?.title ?: "Match #${reg.matchId}",
+                matchTimeLabel = match?.timeLabel ?: "",
+                joinedAtMillis = reg.joinedAtMillis
+            )
+        }
+    }
+
     fun observeMatchesForPlayer(playerId: Long): Flow<List<TournamentMatch>> =
         combine(
             dao.observeMatches(),
@@ -229,39 +271,31 @@ class ArenaRepository(private val dao: ArenaDao) {
                             id = 1,
                             receiveUpiId = "ffarena.pay@upi",
                             receiveMobileNumber = "01700-000000 (bKash/Nagad)",
-                            receiveNote = "QR কোড স্ক্যান করে বা UPI তে টাকা পাঠিয়ে Transaction ID দিয়ে রিকোয়েস্ট পাঠান (সর্বনিম্ন ₹৫)।",
+                            receiveNote = "Scan the QR code or send money via UPI and submit a request with Transaction ID (Min ₹5).",
                             qrEnabled = true,
                             qrLabel = "FF Arena Official Pay",
                             customQrImagePath = "",
                             supportHelpline = "+880 1700-112233 (WhatsApp)",
                             supportEmail = "support@ffarena.demo",
-                            supportHours = "সকাল ১০:০০ - রাত ১১:০০"
+                            supportHours = "10:00 AM - 11:00 PM"
                         )
                     )
                 }
                 if (dao.getPlayerCount() == 0) {
                     val salt = AuthSecurity.generateSaltHex()
                     val hash = AuthSecurity.hashPassword(salt, "demo123")
-                    val demoPlayerId = dao.insertPlayer(
+                    dao.insertPlayer(
                         PlayerAccountEntity(
                             displayName = "Player_One",
                             identifier = "player1",
                             ffUid = "2489104821",
                             passwordSalt = salt,
                             passwordHash = hash,
-                            balance = 100
-                        )
-                    )
-                    dao.insertTransaction(
-                        WalletTransactionEntity(
-                            playerId = demoPlayerId,
-                            title = "ওয়েলকাম বোনাস (Demo)",
-                            subtitle = "শুরু করার জন্য ফ্রি ডেমো কয়েন",
-                            amount = 100,
-                            type = "DEPOSIT"
+                            balance = 0
                         )
                     )
                 }
+                dao.revokeLegacyWelcomeBonusesAtomic()
                 if (dao.getSession() == null) {
                     dao.upsertSession(SessionStateEntity(id = 1, role = "NONE", activePlayerId = null))
                 }
@@ -291,16 +325,7 @@ class ArenaRepository(private val dao: ArenaDao) {
                 ffUid = ffUid.trim(),
                 passwordSalt = salt,
                 passwordHash = hash,
-                balance = 100
-            )
-        )
-        dao.insertTransaction(
-            WalletTransactionEntity(
-                playerId = playerId,
-                title = "ওয়েলকাম বোনাস (Demo)",
-                subtitle = "নতুন অ্যাকাউন্ট জয়েন বোনাস",
-                amount = 100,
-                type = "DEPOSIT"
+                balance = 0
             )
         )
         dao.upsertSession(SessionStateEntity(id = 1, role = "PLAYER", activePlayerId = playerId))
@@ -350,21 +375,8 @@ class ArenaRepository(private val dao: ArenaDao) {
                 matchId = match.id,
                 uid = uid.trim(),
                 txTitle = match.title,
-                txSubtitle = "UID: ${uid.trim()} • ${match.mode} এন্ট্রি ফি"
+                txSubtitle = "UID: ${uid.trim()} • ${match.mode} Entry Fee"
             )
-        }
-
-    suspend fun depositDemoCoins(playerId: Long, amount: Int): DepositOutcome =
-        withContext(Dispatchers.IO) {
-            ensureSeeded()
-            if (amount < MIN_DEPOSIT_RUPEES) return@withContext DepositOutcome.BELOW_MINIMUM
-            dao.depositCoinsAtomic(
-                playerId = playerId,
-                amount = amount,
-                txTitle = "ডেমো কয়েন যোগ",
-                txSubtitle = "তাৎক্ষণিক ওয়ালেট রিচার্জ (Demo)"
-            )
-            DepositOutcome.SUCCESS
         }
 
     suspend fun submitCoinDepositRequest(
@@ -405,7 +417,7 @@ class ArenaRepository(private val dao: ArenaDao) {
             playerName = playerName,
             amount = amount,
             upiId = upiId.trim(),
-            txTitle = "উইথড্র রিকোয়েস্ট",
+            txTitle = "Withdraw Request",
             txSubtitle = "UPI ID: ${upiId.trim()}",
             minWithdrawAmount = MIN_WITHDRAW_RUPEES
         )
@@ -444,9 +456,13 @@ class ArenaRepository(private val dao: ArenaDao) {
         maxSlots: Int,
         roomId: String,
         roomPass: String,
-        mapKey: String
+        mapKey: String,
+        prizePoolList: List<PrizePoolTier> = emptyList()
     ) = withContext(Dispatchers.IO) {
         ensureSeeded()
+        val effectiveTiers = prizePoolList
+            .filter { it.rankLabel.isNotBlank() && it.prizeText.isNotBlank() }
+            .ifEmpty { defaultPrizePoolTiers(prizePool, perKill) }
         dao.insertMatch(
             TournamentMatchEntity(
                 title = title.trim(),
@@ -459,7 +475,8 @@ class ArenaRepository(private val dao: ArenaDao) {
                 maxSlots = maxSlots,
                 roomId = roomId.trim(),
                 roomPass = roomPass.trim(),
-                mapKey = mapKey
+                mapKey = mapKey,
+                prizeBreakdown = serializePrizePoolTiers(effectiveTiers)
             )
         )
     }
@@ -473,9 +490,13 @@ class ArenaRepository(private val dao: ArenaDao) {
         newPerKill: Int,
         newMaxSlots: Int,
         newRoomId: String,
-        newRoomPass: String
+        newRoomPass: String,
+        newPrizePoolList: List<PrizePoolTier> = match.prizePoolList
     ) = withContext(Dispatchers.IO) {
         ensureSeeded()
+        val effectiveTiers = newPrizePoolList
+            .filter { it.rankLabel.isNotBlank() && it.prizeText.isNotBlank() }
+            .ifEmpty { defaultPrizePoolTiers(newPrizePool, newPerKill) }
         dao.updateMatch(
             TournamentMatchEntity(
                 id = match.id,
@@ -489,8 +510,30 @@ class ArenaRepository(private val dao: ArenaDao) {
                 maxSlots = newMaxSlots,
                 roomId = newRoomId.trim(),
                 roomPass = newRoomPass.trim(),
-                mapKey = match.mapKey
+                mapKey = match.mapKey,
+                prizeBreakdown = serializePrizePoolTiers(effectiveTiers)
             )
+        )
+    }
+
+    suspend fun updateTournamentPrizePoolList(
+        matchId: Int,
+        newPrizePool: Int,
+        tiers: List<PrizePoolTier>
+    ) = withContext(Dispatchers.IO) {
+        ensureSeeded()
+        val sanitized = tiers
+            .map {
+                PrizePoolTier(
+                    rankLabel = it.rankLabel.trim().replace("|", " ").replace("\n", " "),
+                    prizeText = formatPrizeValue(it.prizeText)
+                )
+            }
+            .filter { it.rankLabel.isNotBlank() && it.prizeText.isNotBlank() }
+        dao.updateTournamentPrizePool(
+            matchId = matchId,
+            prizePool = newPrizePool.coerceAtLeast(0),
+            prizeBreakdown = serializePrizePoolTiers(sanitized)
         )
     }
 
@@ -526,8 +569,8 @@ class ArenaRepository(private val dao: ArenaDao) {
         dao.depositCoinsAtomic(
             playerId = playerId,
             amount = amount,
-            txTitle = "অ্যাডমিন কয়েন অ্যাড",
-            txSubtitle = note.ifBlank { "অ্যাডমিন প্যানেল থেকে কয়েন যোগ করা হয়েছে" }
+            txTitle = "Admin Coin Credit",
+            txSubtitle = note.ifBlank { "Coins added from Admin Panel" }
         )
     }
 
@@ -592,7 +635,8 @@ class ArenaRepository(private val dao: ArenaDao) {
         registeredUid = registeredUid,
         roomId = roomId,
         roomPass = roomPass,
-        mapKey = mapKey
+        mapKey = mapKey,
+        prizePoolList = parsePrizePoolTiers(prizeBreakdown, prizePool, perKill)
     )
 
     private fun WalletTransactionEntity.toDomain() = WalletTransaction(
@@ -645,12 +689,58 @@ class ArenaRepository(private val dao: ArenaDao) {
         const val MIN_DEPOSIT_RUPEES = 5
         const val MIN_WITHDRAW_RUPEES = 50
 
+        fun formatPrizeValue(raw: String): String {
+            val trimmed = raw.trim().replace("|", " ").replace("\n", " ")
+            if (trimmed.isEmpty()) return ""
+            return if (trimmed.all { it.isDigit() }) "₹$trimmed" else trimmed
+        }
+
+        fun serializePrizePoolTiers(tiers: List<PrizePoolTier>): String =
+            tiers
+                .mapNotNull { tier ->
+                    val rank = tier.rankLabel.trim().replace("|", " ").replace("\n", " ")
+                    val prize = formatPrizeValue(tier.prizeText)
+                    if (rank.isNotEmpty() && prize.isNotEmpty()) "$rank|$prize" else null
+                }
+                .joinToString("\n")
+
+        fun parsePrizePoolTiers(
+            raw: String,
+            prizePool: Int,
+            perKill: Int
+        ): List<PrizePoolTier> {
+            val parsed = raw.lines()
+                .mapNotNull { line ->
+                    val parts = line.split("|", limit = 2)
+                    if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                        PrizePoolTier(parts[0].trim(), parts[1].trim())
+                    } else null
+                }
+            return if (parsed.isNotEmpty()) parsed else defaultPrizePoolTiers(prizePool, perKill)
+        }
+
+        fun defaultPrizePoolTiers(prizePool: Int, perKill: Int): List<PrizePoolTier> {
+            val list = mutableListOf<PrizePoolTier>()
+            if (prizePool > 0) {
+                val first = (prizePool * 50) / 100
+                val second = (prizePool * 30) / 100
+                val third = (prizePool - first - second).coerceAtLeast(0)
+                list += PrizePoolTier("1st Place (Booyah)", "₹$first")
+                if (second > 0) list += PrizePoolTier("2nd Place", "₹$second")
+                if (third > 0) list += PrizePoolTier("3rd Place", "₹$third")
+            }
+            if (perKill > 0) {
+                list += PrizePoolTier("Per Kill Bonus", "₹$perKill / Kill")
+            }
+            return list
+        }
+
         fun defaultMatches(): List<TournamentMatchEntity> = listOf(
             TournamentMatchEntity(
                 id = 1,
                 title = "Bermuda Full Map (Solo)",
                 mode = "SOLO",
-                timeLabel = "আজ রাত ৮:০০ টা",
+                timeLabel = "Today 8:00 PM",
                 entryFee = 20,
                 prizePool = 500,
                 perKill = 10,
@@ -658,13 +748,21 @@ class ArenaRepository(private val dao: ArenaDao) {
                 maxSlots = 48,
                 roomId = "8492014",
                 roomPass = "FF2026",
-                mapKey = "bermuda"
+                mapKey = "bermuda",
+                prizeBreakdown = serializePrizePoolTiers(
+                    listOf(
+                        PrizePoolTier("1st Place (Booyah)", "₹250"),
+                        PrizePoolTier("2nd Place", "₹150"),
+                        PrizePoolTier("3rd Place", "₹100"),
+                        PrizePoolTier("Per Kill Bonus", "₹10 / Kill")
+                    )
+                )
             ),
             TournamentMatchEntity(
                 id = 2,
                 title = "Clash Squad 4v4 Battle",
                 mode = "SQUAD",
-                timeLabel = "আজ রাত ৯:৩০ টা",
+                timeLabel = "Today 9:30 PM",
                 entryFee = 50,
                 prizePool = 350,
                 perKill = 0,
@@ -672,13 +770,19 @@ class ArenaRepository(private val dao: ArenaDao) {
                 maxSlots = 2,
                 roomId = "9921045",
                 roomPass = "CSWIN",
-                mapKey = "clash_squad"
+                mapKey = "clash_squad",
+                prizeBreakdown = serializePrizePoolTiers(
+                    listOf(
+                        PrizePoolTier("Winning Squad (Booyah)", "₹300"),
+                        PrizePoolTier("MVP Player", "₹50")
+                    )
+                )
             ),
             TournamentMatchEntity(
                 id = 3,
                 title = "Purgatory Duo Survival",
                 mode = "DUO",
-                timeLabel = "আগামীকাল বিকাল ৫:০০ টা",
+                timeLabel = "Tomorrow 5:00 PM",
                 entryFee = 30,
                 prizePool = 600,
                 perKill = 15,
@@ -686,7 +790,15 @@ class ArenaRepository(private val dao: ArenaDao) {
                 maxSlots = 24,
                 roomId = "7741209",
                 roomPass = "DUO99",
-                mapKey = "purgatory"
+                mapKey = "purgatory",
+                prizeBreakdown = serializePrizePoolTiers(
+                    listOf(
+                        PrizePoolTier("1st Place Duo (Booyah)", "₹300"),
+                        PrizePoolTier("2nd Place Duo", "₹180"),
+                        PrizePoolTier("3rd Place Duo", "₹120"),
+                        PrizePoolTier("Per Kill Bonus", "₹15 / Kill")
+                    )
+                )
             )
         )
     }

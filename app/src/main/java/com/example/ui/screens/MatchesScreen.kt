@@ -49,6 +49,7 @@ import com.example.data.repository.TournamentMatch
 import com.example.ui.components.MatchCard
 import com.example.ui.components.PrizePoolListDialog
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.TournamentRulesDialog
 import com.example.ui.state.MatchModeFilter
 import com.example.ui.theme.ArenaBorder
 import com.example.ui.theme.ArenaCard
@@ -69,6 +70,7 @@ fun MatchesScreen(
     modifier: Modifier = Modifier
 ) {
     var prizePoolMatchId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var rulesMatchId by rememberSaveable { mutableStateOf<Int?>(null) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -106,7 +108,8 @@ fun MatchesScreen(
                     match = match,
                     onJoinClick = { onJoinClick(match) },
                     onCopyFeedback = onCopyFeedback,
-                    onPrizePoolClick = { prizePoolMatchId = match.id }
+                    onPrizePoolClick = { prizePoolMatchId = match.id },
+                    onRulesClick = { rulesMatchId = match.id }
                 )
             }
 
@@ -121,6 +124,14 @@ fun MatchesScreen(
         PrizePoolListDialog(
             match = selectedPrizeMatch,
             onDismiss = { prizePoolMatchId = null }
+        )
+    }
+
+    val selectedRulesMatch = rulesMatchId?.let { id -> matches.firstOrNull { it.id == id } }
+    if (selectedRulesMatch != null) {
+        TournamentRulesDialog(
+            match = selectedRulesMatch,
+            onDismiss = { rulesMatchId = null }
         )
     }
 }

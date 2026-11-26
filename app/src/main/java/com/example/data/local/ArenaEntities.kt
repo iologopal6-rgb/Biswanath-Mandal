@@ -16,7 +16,22 @@ data class PlayerAccountEntity(
     val passwordSalt: String,
     val passwordHash: String,
     val balance: Int,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val referredByPlayerId: Long? = null,
+    val referredByName: String = "",
+    val referredByCode: String = "",
+    val referralBonusAmount: Int = 0,
+    val isBanned: Boolean = false,
+    val banReason: String = "",
+    val bannedAtMillis: Long? = null
+)
+
+@Entity(tableName = "banned_ff_uids")
+data class BannedFfUidEntity(
+    @PrimaryKey val ffUid: String,
+    val playerName: String = "",
+    val reason: String = "",
+    val bannedAtMillis: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "session_state")
@@ -54,7 +69,8 @@ data class TournamentMatchEntity(
     val roomId: String,
     val roomPass: String,
     val mapKey: String,
-    val prizeBreakdown: String = ""
+    val prizeBreakdown: String = "",
+    val rulesText: String = ""
 )
 
 @Entity(

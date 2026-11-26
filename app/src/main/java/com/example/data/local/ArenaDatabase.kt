@@ -16,9 +16,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MatchRegistrationEntity::class,
         WalletTransactionEntity::class,
         CoinPaymentRequestEntity::class,
-        SupportTicketEntity::class
+        SupportTicketEntity::class,
+        BannedFfUidEntity::class
     ],
-    version = 4,
+    version = 7,
     exportSchema = false
 )
 abstract class ArenaDatabase : RoomDatabase() {
@@ -33,6 +34,40 @@ abstract class ArenaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE tournament_matches ADD COLUMN rulesText TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player_accounts ADD COLUMN referredByPlayerId INTEGER")
+                db.execSQL("ALTER TABLE player_accounts ADD COLUMN referredByName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE player_accounts ADD COLUMN referredByCode TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE player_accounts ADD COLUMN referralBonusAmount INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player_accounts ADD COLUMN isBanned INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player_accounts ADD COLUMN banReason TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE player_accounts ADD COLUMN bannedAtMillis INTEGER")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `banned_ff_uids` (" +
+                        "`ffUid` TEXT NOT NULL, " +
+                        "`playerName` TEXT NOT NULL, " +
+                        "`reason` TEXT NOT NULL, " +
+                        "`bannedAtMillis` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`ffUid`)" +
+                    ")"
+                )
+            }
+        }
+
         @Volatile
         private var instance: ArenaDatabase? = null
 
@@ -43,7 +78,7 @@ abstract class ArenaDatabase : RoomDatabase() {
                     ArenaDatabase::class.java,
                     "ff_arena.db"
                 )
-                    .addMigrations(MIGRATION_3_4)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

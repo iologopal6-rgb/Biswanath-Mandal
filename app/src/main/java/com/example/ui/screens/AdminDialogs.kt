@@ -15,9 +15,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -51,16 +55,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.repository.ArenaRepository
+import com.example.data.repository.PlayerAccount
 import com.example.data.repository.PrizePoolTier
 import com.example.data.repository.TournamentMatch
 import com.example.ui.components.arenaTextFieldColors
 import com.example.ui.theme.ArenaBorder
 import com.example.ui.theme.ArenaCard
 import com.example.ui.theme.ArenaDanger
+import com.example.ui.theme.ArenaDangerContainer
 import com.example.ui.theme.ArenaEmerald
 import com.example.ui.theme.ArenaEmeraldSurface
 import com.example.ui.theme.ArenaObsidian
@@ -69,6 +76,7 @@ import com.example.ui.theme.ArenaSlate
 import com.example.ui.theme.ArenaTextMuted
 import com.example.ui.theme.ArenaTextPrimary
 import com.example.ui.theme.ArenaTextSecondary
+import com.example.ui.theme.ChakraPetchFontFamily
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,7 +95,8 @@ fun TournamentEditorDialog(
         roomId: String,
         roomPass: String,
         mapKey: String,
-        prizePoolList: List<PrizePoolTier>
+        prizePoolList: List<PrizePoolTier>,
+        rules: List<String>
     ) -> Unit,
     onUpdate: (
         match: TournamentMatch,
@@ -99,7 +108,8 @@ fun TournamentEditorDialog(
         newMaxSlots: Int,
         newRoomId: String,
         newRoomPass: String,
-        newPrizePoolList: List<PrizePoolTier>
+        newPrizePoolList: List<PrizePoolTier>,
+        newRules: List<String>
     ) -> Unit
 ) {
     val key = existingMatch?.id ?: -1
@@ -120,6 +130,14 @@ fun TournamentEditorDialog(
             val initial = existingMatch?.prizePoolList
                 ?.takeIf { it.isNotEmpty() }
                 ?: ArenaRepository.defaultPrizePoolTiers(500, 10)
+            addAll(initial)
+        }
+    }
+
+    val rulesList = remember(key) {
+        mutableStateListOf<String>().apply {
+            val initial = existingMatch?.rules
+                ?: ArenaRepository.defaultTournamentRules(mode)
             addAll(initial)
         }
     }
@@ -357,6 +375,13 @@ fun TournamentEditorDialog(
                     tiers = prizeTiers,
                     onAutoSum = { sum -> prizePool = sum.toString() }
                 )
+
+                HorizontalDivider(color = ArenaBorder)
+
+                TournamentRulesEditorSection(
+                    rules = rulesList,
+                    mode = mode
+                )
             }
         },
         confirmButton = {
@@ -369,10 +394,11 @@ fun TournamentEditorDialog(
                     val cleanedTiers = prizeTiers.filter {
                         it.rankLabel.isNotBlank() && it.prizeText.isNotBlank()
                     }
+                    val cleanedRules = rulesList.map { it.trim() }.filter { it.isNotEmpty() }
                     if (existingMatch == null) {
-                        onCreate(title, mode, timeLabel, fee, prize, kill, slots, roomId, roomPass, mapKey, cleanedTiers)
+                        onCreate(title, mode, timeLabel, fee, prize, kill, slots, roomId, roomPass, mapKey, cleanedTiers, cleanedRules)
                     } else {
-                        onUpdate(existingMatch, title, timeLabel, fee, prize, kill, slots, roomId, roomPass, cleanedTiers)
+                        onUpdate(existingMatch, title, timeLabel, fee, prize, kill, slots, roomId, roomPass, cleanedTiers, cleanedRules)
                     }
                     onDismiss()
                 },
@@ -672,3 +698,545 @@ private fun PrizePoolTiersEditorSection(
         }
     }
 }
+
+@Composable
+fun AddCoinsToPlayerDialog(
+    player: PlayerAccount,
+    onDismiss: () -> Unit,
+    onConfirmAddCoins: (amount: Int, note: String) -> Unit
+) {
+    var amountText by rememberSaveable(player.id) { mutableStateOf("") }
+    var noteText by rememberSaveable(player.id) { mutableStateOf("") }
+    val quickAmounts = listOf(20, 50, 100, 200, 500)
+    val parsedAmount = amountText.toIntOrNull() ?: 0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ArenaCard,
+        titleContentColor = ArenaTextPrimary,
+        textContentColor = ArenaTextSecondary,
+        shape = RoundedCornerShape(18.dp),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AccountBalanceWallet,
+                    contentDescription = null,
+                    tint = ArenaOrange
+                )
+                Text(
+                    text = stringResource(R.string.admin_add_coins_dialog_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = ArenaTextPrimary
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ArenaEmeraldSurface,
+                    border = BorderStroke(1.dp, ArenaEmerald.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Person,
+                                contentDescription = null,
+                                tint = ArenaEmerald,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = player.displayName,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                        }
+                        Text(
+                            text = "FF ID: ${player.ffUid} • ${player.identifier}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = ChakraPetchFontFamily),
+                            color = ArenaEmerald
+                        )
+                        Text(
+                            text = stringResource(R.string.admin_current_wallet_balance, player.balance),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ArenaTextPrimary
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.admin_quick_amount_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ArenaTextSecondary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        quickAmounts.forEach { preset ->
+                            AssistChip(
+                                onClick = { amountText = preset.toString() },
+                                label = {
+                                    Text(
+                                        text = "+₹$preset",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = ChakraPetchFontFamily)
+                                    )
+                                },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = ArenaSlate,
+                                    labelColor = ArenaEmerald
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("admin_dialog_quick_amount_$preset")
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it.filter { ch -> ch.isDigit() }.take(6) },
+                    label = { Text(stringResource(R.string.admin_coin_amount_label)) },
+                    placeholder = { Text("e.g., 100") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    colors = arenaTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_dialog_coin_amount_input")
+                )
+
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it.take(80) },
+                    label = { Text(stringResource(R.string.admin_coin_note_label)) },
+                    singleLine = true,
+                    colors = arenaTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_dialog_coin_note_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (parsedAmount > 0) {
+                        onConfirmAddCoins(parsedAmount, noteText.trim())
+                    }
+                },
+                enabled = parsedAmount > 0,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ArenaOrange,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("admin_dialog_confirm_add_coins")
+            ) {
+                Text(stringResource(R.string.admin_add_coins_button))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Text(stringResource(R.string.cancel), color = ArenaTextMuted)
+            }
+        }
+    )
+}
+
+@Composable
+fun TournamentRulesEditorDialog(
+    match: TournamentMatch,
+    onDismiss: () -> Unit,
+    onSave: (matchId: Int, rules: List<String>) -> Unit
+) {
+    val rules = remember(match.id) {
+        mutableStateListOf<String>().apply {
+            addAll(match.rules.ifEmpty { ArenaRepository.defaultTournamentRules(match.mode) })
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ArenaCard,
+        titleContentColor = ArenaTextPrimary,
+        textContentColor = ArenaTextSecondary,
+        shape = RoundedCornerShape(18.dp),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Gavel,
+                    contentDescription = null,
+                    tint = ArenaOrange
+                )
+                Column {
+                    Text(
+                        text = stringResource(R.string.admin_rules_editor_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = ArenaTextPrimary
+                    )
+                    Text(
+                        text = "${match.title} • ${match.mode}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ArenaEmerald
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TournamentRulesEditorSection(
+                    rules = rules,
+                    mode = match.mode
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val cleaned = rules.map { it.trim() }.filter { it.isNotEmpty() }
+                    onSave(match.id, cleaned)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ArenaEmerald,
+                    contentColor = ArenaObsidian
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("admin_save_rules_button")
+            ) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Text(stringResource(R.string.cancel), color = ArenaTextMuted)
+            }
+        }
+    )
+}
+
+@Composable
+private fun TournamentRulesEditorSection(
+    rules: MutableList<String>,
+    mode: String
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.admin_rules_section_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = ArenaEmerald
+            )
+            TextButton(
+                onClick = {
+                    rules.clear()
+                    rules.addAll(ArenaRepository.defaultTournamentRules(mode))
+                },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("admin_reset_default_rules_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.admin_reset_default_rules),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ArenaOrange
+                )
+            }
+        }
+
+        rules.forEachIndexed { index, rule ->
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = ArenaObsidian.copy(alpha = 0.5f),
+                border = BorderStroke(1.dp, ArenaBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = rule,
+                        onValueChange = { updated ->
+                            rules[index] = updated.take(180)
+                        },
+                        label = { Text(stringResource(R.string.admin_rule_label_format, index + 1)) },
+                        placeholder = { Text(stringResource(R.string.admin_rule_hint)) },
+                        minLines = 1,
+                        maxLines = 3,
+                        colors = arenaTextFieldColors(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_rule_input_$index")
+                    )
+                    IconButton(
+                        onClick = { rules.removeAt(index) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("admin_delete_rule_$index")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = stringResource(R.string.admin_delete_tournament),
+                            tint = ArenaDanger
+                        )
+                    }
+                }
+            }
+        }
+
+        OutlinedButton(
+            onClick = { rules.add("") },
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, ArenaEmerald),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = ArenaEmerald),
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("admin_add_rule_button")
+        ) {
+            Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.size(6.dp))
+            Text(
+                text = stringResource(R.string.admin_add_rule),
+                style = MaterialTheme.typography.labelMedium
+            )
+        }
+    }
+}
+
+@Composable
+fun BanPlayerDialog(
+    targetPlayer: PlayerAccount?,
+    initialFfUid: String = targetPlayer?.ffUid ?: "",
+    initialPlayerName: String = targetPlayer?.displayName ?: "",
+    onDismiss: () -> Unit,
+    onConfirmBan: (playerId: Long?, ffUid: String, playerName: String, reason: String) -> Unit
+) {
+    var ffUid by rememberSaveable(targetPlayer?.id ?: -1L, initialFfUid) {
+        mutableStateOf(initialFfUid)
+    }
+    var playerName by rememberSaveable(targetPlayer?.id ?: -1L, initialPlayerName) {
+        mutableStateOf(initialPlayerName)
+    }
+    var reason by rememberSaveable(targetPlayer?.id ?: -1L) {
+        mutableStateOf("")
+    }
+    val quickReasons = listOf(
+        "Hacking / Mod Menu",
+        "Teaming / Cheating",
+        "Fake Payment Proof",
+        "Abusive Behavior"
+    )
+    val canConfirm = targetPlayer != null || ffUid.trim().isNotEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ArenaCard,
+        titleContentColor = ArenaTextPrimary,
+        textContentColor = ArenaTextSecondary,
+        shape = RoundedCornerShape(18.dp),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Block,
+                    contentDescription = null,
+                    tint = ArenaDanger
+                )
+                Text(
+                    text = stringResource(R.string.admin_ban_dialog_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = ArenaTextPrimary
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (targetPlayer != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ArenaDangerContainer,
+                        border = BorderStroke(1.dp, ArenaDanger.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = targetPlayer.displayName,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                            Text(
+                                text = "FF ID: ${targetPlayer.ffUid} • ${targetPlayer.identifier}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = ChakraPetchFontFamily),
+                                color = ArenaDanger
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = ffUid,
+                        onValueChange = { ffUid = it.take(32) },
+                        label = { Text(stringResource(R.string.admin_ban_ff_uid_input_label)) },
+                        placeholder = { Text(stringResource(R.string.admin_ban_ff_uid_input_hint)) },
+                        singleLine = true,
+                        colors = arenaTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_ban_ff_uid_input")
+                    )
+
+                    OutlinedTextField(
+                        value = playerName,
+                        onValueChange = { playerName = it.take(40) },
+                        label = { Text(stringResource(R.string.admin_ban_player_name_optional_label)) },
+                        singleLine = true,
+                        colors = arenaTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_ban_player_name_input")
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.admin_ban_quick_reasons_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ArenaTextSecondary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        quickReasons.forEach { preset ->
+                            AssistChip(
+                                onClick = { reason = preset },
+                                label = {
+                                    Text(
+                                        text = preset,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = ArenaSlate,
+                                    labelColor = ArenaDanger
+                                ),
+                                border = BorderStroke(1.dp, ArenaDanger.copy(alpha = 0.45f)),
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it.take(120) },
+                    label = { Text(stringResource(R.string.admin_ban_reason_label)) },
+                    placeholder = { Text(stringResource(R.string.admin_ban_reason_hint)) },
+                    minLines = 1,
+                    maxLines = 3,
+                    colors = arenaTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_ban_reason_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (canConfirm) {
+                        onConfirmBan(
+                            targetPlayer?.id,
+                            if (targetPlayer != null) targetPlayer.ffUid else ffUid.trim(),
+                            if (targetPlayer != null) targetPlayer.displayName else playerName.trim(),
+                            reason.trim()
+                        )
+                    }
+                },
+                enabled = canConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ArenaDanger,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("admin_confirm_ban_button")
+            ) {
+                Text(stringResource(R.string.admin_ban_confirm_button))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Text(stringResource(R.string.cancel), color = ArenaTextMuted)
+            }
+        }
+    )
+}
+
+

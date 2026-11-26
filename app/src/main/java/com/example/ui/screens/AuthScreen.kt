@@ -90,7 +90,7 @@ private enum class AuthTab {
 fun AuthScreen(
     config: ArenaConfig,
     onPlayerLogin: (identifier: String, password: String) -> Unit,
-    onPlayerSignUp: (name: String, identifier: String, ffUid: String, password: String) -> Unit,
+    onPlayerSignUp: (name: String, identifier: String, ffUid: String, password: String, referCode: String) -> Unit,
     onDemoPlayerLogin: () -> Unit,
     onAdminLogin: (password: String) -> Unit,
     modifier: Modifier = Modifier
@@ -377,12 +377,13 @@ private fun PlayerLoginCard(
 
 @Composable
 private fun PlayerSignUpCard(
-    onSignUp: (String, String, String, String) -> Unit
+    onSignUp: (String, String, String, String, String) -> Unit
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var identifier by rememberSaveable { mutableStateOf("") }
     var ffUid by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
+    var referCode by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
 
     Card(
@@ -461,8 +462,26 @@ private fun PlayerSignUpCard(
                     .testTag("signup_password_input")
             )
 
+            OutlinedTextField(
+                value = referCode,
+                onValueChange = { referCode = it.take(32) },
+                label = { Text(stringResource(R.string.auth_refer_code_label)) },
+                placeholder = { Text(stringResource(R.string.auth_refer_code_hint)) },
+                supportingText = {
+                    Text(
+                        text = stringResource(R.string.auth_refer_code_helper),
+                        color = ArenaEmerald
+                    )
+                },
+                singleLine = true,
+                colors = arenaTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("signup_refer_code_input")
+            )
+
             Button(
-                onClick = { onSignUp(name, identifier, ffUid, password) },
+                onClick = { onSignUp(name, identifier, ffUid, password, referCode) },
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = ArenaOrange, contentColor = Color.White),
                 contentPadding = PaddingValues(vertical = 12.dp),

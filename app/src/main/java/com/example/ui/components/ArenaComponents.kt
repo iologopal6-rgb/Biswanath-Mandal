@@ -22,19 +22,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -284,6 +287,7 @@ fun MatchCard(
     onJoinClick: () -> Unit,
     onCopyFeedback: (String) -> Unit,
     onPrizePoolClick: () -> Unit = {},
+    onRulesClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val animatedProgress by animateFloatAsState(
@@ -371,13 +375,49 @@ fun MatchCard(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                Text(
-                    text = match.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = ArenaTextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = match.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ArenaTextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = ArenaSlate,
+                        border = BorderStroke(1.dp, ArenaOrange.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onRulesClick)
+                            .testTag("tournament_rules_button_${match.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Gavel,
+                                contentDescription = null,
+                                tint = ArenaOrange,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.tournament_rules_button),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ArenaOrange
+                            )
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -997,6 +1037,127 @@ fun PrizePoolListDialog(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("close_prize_pool_dialog_button")
+            ) {
+                Text(stringResource(R.string.close_label))
+            }
+        }
+    )
+}
+
+@Composable
+fun TournamentRulesDialog(
+    match: TournamentMatch,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ArenaCard,
+        titleContentColor = ArenaTextPrimary,
+        textContentColor = ArenaTextSecondary,
+        shape = RoundedCornerShape(18.dp),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(ArenaSlate)
+                        .border(1.dp, ArenaOrange.copy(alpha = 0.65f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Gavel,
+                        contentDescription = null,
+                        tint = ArenaOrange,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.tournament_rules_dialog_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = ArenaTextPrimary
+                    )
+                    Text(
+                        text = "${match.title} • ${match.mode}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ArenaEmerald,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (match.rules.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.tournament_rules_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ArenaTextMuted
+                    )
+                } else {
+                    match.rules.forEachIndexed { index, rule ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ArenaSlate,
+                            border = BorderStroke(1.dp, ArenaBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tournament_rule_row_${match.id}_$index")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = ArenaOrange.copy(alpha = 0.18f)
+                                ) {
+                                    Text(
+                                        text = "${index + 1}",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = ChakraPetchFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = ArenaOrange,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Text(
+                                    text = rule,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = ArenaTextPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ArenaOrange,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("close_rules_dialog_button")
             ) {
                 Text(stringResource(R.string.close_label))
             }

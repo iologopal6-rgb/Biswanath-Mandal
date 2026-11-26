@@ -97,6 +97,10 @@
     <string name="auth_ff_uid_label">Free Fire UID</string>
     <string name="auth_ff_uid_hint">e.g., 2489104821</string>
     <string name="auth_password_label">Password</string>
+    <string name="auth_refer_code_label">Refer Code (Optional)</string>
+    <string name="auth_refer_code_hint">Enter friend\'s code (e.g., FFARENA-1) or FF ARENA</string>
+    <string name="auth_refer_code_helper">Use a friend\'s FF Arena refer code for ₹5 wallet bonus + ₹5 bonus for them!</string>
+    <string name="auth_invalid_refer_code">Invalid Refer Code! Enter a valid FF Arena code (e.g., FFARENA-1 or FF ARENA).</string>
     <string name="auth_admin_password_label">Admin Password</string>
     <string name="auth_login_button">Login</string>
     <string name="auth_signup_button">Create Account</string>
@@ -120,6 +124,14 @@
     <string name="admin_app_players_title">App Registered Players (%1$d)</string>
     <string name="admin_players_filter_match_joined">Match Joined (%1$d)</string>
     <string name="admin_players_filter_all_app">All Players (%1$d)</string>
+    <string name="admin_players_filter_refer_joined">Refer Joined (%1$d)</string>
+    <string name="admin_refer_joined_players_title">Referral Joined Players (%1$d)</string>
+    <string name="admin_no_refer_joined_players">No players have joined using a refer code yet.</string>
+    <string name="admin_player_refer_code_label">Refer Code: %1$s</string>
+    <string name="admin_player_refer_joined_status">Refer Joined • +₹%1$d Wallet Bonus</string>
+    <string name="admin_player_referred_by_format">Referred by: %1$s (%2$s)</string>
+    <string name="admin_player_direct_join_status">Direct Join</string>
+    <string name="admin_player_sent_referrals_format">Referred %1$d Player(s) • +₹%2$d Old Player Bonus</string>
     <string name="admin_player_game_id_label">Game ID (Free Fire UID)</string>
     <string name="admin_player_account_label">Account / Mobile: %1$s</string>
     <string name="admin_no_joined_players">No players have joined any match yet.</string>
@@ -152,6 +164,17 @@
     <string name="admin_prize_pool_saved">Prize pool list saved!</string>
     <string name="admin_prize_tier_rank_hint">e.g., 1st Place (Booyah)</string>
     <string name="admin_prize_tier_amount_hint">e.g., ₹250</string>
+    <string name="tournament_rules_button">Tournament Rules</string>
+    <string name="tournament_rules_dialog_title">Tournament Rules</string>
+    <string name="tournament_rules_empty">No rules added for this tournament yet.</string>
+    <string name="admin_edit_rules">Rules</string>
+    <string name="admin_rules_editor_title">Edit Tournament Rules</string>
+    <string name="admin_rules_section_title">Tournament Rules</string>
+    <string name="admin_add_rule">+ Add Rule</string>
+    <string name="admin_reset_default_rules">Reset Defaults</string>
+    <string name="admin_rules_saved">Tournament rules saved!</string>
+    <string name="admin_rule_label_format">Rule %1$d</string>
+    <string name="admin_rule_hint">e.g., No teaming or third-party scripts allowed</string>
 
     <string name="admin_receive_settings_title">Payment Receive &amp; QR Code Settings</string>
     <string name="admin_receive_upi_label">Receive UPI ID</string>
@@ -175,10 +198,18 @@
 
     <string name="admin_direct_add_coins_title">Direct Add Coins to Player Account</string>
     <string name="admin_select_player_label">Select Player Account</string>
+    <string name="admin_search_ff_id_label">Search Player by FF ID Number or Name</string>
+    <string name="admin_search_ff_id_hint">Enter Free Fire ID (e.g., 2489104821)</string>
+    <string name="admin_search_ff_id_no_match">No player account found for \"%1$s\".</string>
+    <string name="admin_search_matches_header">Matching Player Accounts (%1$d)</string>
+    <string name="admin_tap_name_to_add_coins">Tap player name to add coins</string>
+    <string name="admin_add_coins_dialog_title">Add Coins to Player Wallet</string>
+    <string name="admin_current_wallet_balance">Current Wallet: ₹%1$d</string>
+    <string name="admin_quick_amount_label">Quick Amount</string>
     <string name="admin_coin_amount_label">Coin Amount</string>
     <string name="admin_coin_note_label">Note / Reason (Optional)</string>
-    <string name="admin_add_coins_button">Add Coins to Account</string>
-    <string name="admin_coins_added_success">Added %2$d coins to %1$s\'s account!</string>
+    <string name="admin_add_coins_button">Add Coins to Wallet</string>
+    <string name="admin_coins_added_success">Added %2$d coins to %1$s\'s wallet!</string>
 
     <string name="admin_pending_requests_title">Coin &amp; Withdraw Requests</string>
     <string name="admin_req_filter_all">All</string>
@@ -224,4 +255,45 @@
     <string name="cd_copy">Copy</string>
     <string name="cd_logout">Logout</string>
     <string name="cd_admin_badge">Admin Panel</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="refer_earn_title">Refer &amp; Earn ₹5 Bonus</string>
+    <string name="refer_earn_badge">REFER CODE: FF ARENA</string>
+    <string name="refer_earn_subtitle">Invite new players with your FF Arena code. When they sign up or log in and apply it, both of you get ₹5 wallet bonus!</string>
+    <string name="refer_your_code_label">Your FF Arena Refer Code</string>
+    <string name="refer_copy_code_button">Copy Code</string>
+    <string name="refer_share_button">Share Invite</string>
+    <string name="refer_share_message">Join FF Arena Free Fire tournaments! Sign up or log in with my Refer Code %1$s (or FF ARENA) to get ₹5 instant wallet bonus!</string>
+    <string name="refer_friends_joined_label">Friends Joined</string>
+    <string name="refer_bonus_earned_label">Bonus Earned</string>
+    <string name="refer_claim_title">Have a Friend\'s Refer Code? Get ₹5</string>
+    <string name="refer_claim_button">Claim ₹5 Bonus</string>
+    <string name="refer_claimed_badge">Joined with %1$s • ₹%2$d Bonus Credited</string>
+    <string name="refer_claim_success">₹5 referral bonus added to your wallet!</string>
+    <string name="refer_claim_already_used">You have already claimed a referral bonus.</string>
+    <string name="refer_claim_self_error">You cannot use your own referral code.</string>
+    <string name="refer_friends_list_title">Joined Friends (%1$d)</string>
+
+    <!-- Player ID Ban / Unban -->
+    <string name="admin_players_filter_banned">Banned (%1$d)</string>
+    <string name="admin_banned_players_title">Banned Players &amp; Free Fire IDs (%1$d)</string>
+    <string name="admin_no_banned_players">No players or Free Fire IDs are currently banned.</string>
+    <string name="admin_ban_ff_id_button">Ban Player FF ID</string>
+    <string name="admin_ban_player_action">Ban ID</string>
+    <string name="admin_unban_player_action">Unban ID</string>
+    <string name="admin_banned_status_badge">BANNED</string>
+    <string name="admin_ban_reason_display">Ban Reason: %1$s</string>
+    <string name="admin_ban_dialog_title">Ban Player / Free Fire ID</string>
+    <string name="admin_ban_ff_uid_input_label">Free Fire UID / Player ID to Ban</string>
+    <string name="admin_ban_ff_uid_input_hint">e.g., 2489104821</string>
+    <string name="admin_ban_player_name_optional_label">Player Name (Optional)</string>
+    <string name="admin_ban_reason_label">Ban Reason (Optional)</string>
+    <string name="admin_ban_reason_hint">e.g., Hacking / Rule Violation</string>
+    <string name="admin_ban_quick_reasons_label">Quick Reasons</string>
+    <string name="admin_ban_confirm_button">Confirm Ban ID</string>
+    <string name="admin_ban_invalid_uid">Please enter a valid Free Fire UID to ban.</string>
+    <string name="admin_player_banned_success">%1$s has been banned from FF Arena.</string>
+    <string name="admin_player_unbanned_success">%1$s has been unbanned.</string>
+    <string name="auth_account_banned_default">Your account / Free Fire ID has been banned by Admin.</string>
+    <string name="auth_account_banned_with_reason">Account / FF ID banned by Admin: %1$s</string>
 </resources>

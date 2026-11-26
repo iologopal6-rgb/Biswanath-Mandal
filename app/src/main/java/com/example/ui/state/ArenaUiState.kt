@@ -1,6 +1,7 @@
 package com.example.ui.state
 
 import com.example.data.repository.ArenaConfig
+import com.example.data.repository.BannedFfUid
 import com.example.data.repository.CoinPaymentRequest
 import com.example.data.repository.JoinedPlayerRecord
 import com.example.data.repository.PlayerAccount
@@ -40,6 +41,7 @@ sealed interface ArenaUiStatus {
         val filteredTransactions: List<WalletTransaction>,
         val paymentRequests: List<CoinPaymentRequest>,
         val supportTickets: List<SupportTicket>,
+        val referredPlayers: List<PlayerAccount> = emptyList(),
         val totalDeposited: Int,
         val totalWithdrawn: Int,
         val selectedFilter: MatchModeFilter,
@@ -52,7 +54,8 @@ sealed interface ArenaUiStatus {
         val players: List<PlayerAccount>,
         val joinedPlayers: List<JoinedPlayerRecord>,
         val paymentRequests: List<CoinPaymentRequest>,
-        val supportTickets: List<SupportTicket>
+        val supportTickets: List<SupportTicket>,
+        val bannedFfUids: List<BannedFfUid> = emptyList()
     ) : ArenaUiStatus
 }
 

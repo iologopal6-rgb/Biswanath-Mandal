@@ -30,8 +30,11 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -72,9 +75,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.repository.ArenaConfig
+import com.example.data.repository.ArenaRepository
 import com.example.data.repository.CoinPaymentRequest
 import com.example.data.repository.PaymentRequestStatus
 import com.example.data.repository.PaymentRequestType
+import com.example.data.repository.PlayerAccount
 import com.example.data.repository.TransactionType
 import com.example.data.repository.WalletTransaction
 import com.example.ui.components.PaymentQrCard
@@ -107,6 +112,8 @@ import java.util.Locale
 
 @Composable
 fun WalletScreen(
+    player: PlayerAccount,
+    referredPlayers: List<PlayerAccount>,
     balance: Int,
     config: ArenaConfig,
     totalDeposited: Int,
@@ -124,12 +131,13 @@ fun WalletScreen(
     onUpiIdChanged: (String) -> Unit,
     onWithdrawAmountChanged: (String) -> Unit,
     onWithdrawMoneyClicked: () -> Unit,
+    onClaimReferCode: (String) -> Unit,
     onCopyFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
-    val historyItemIndex = if (paymentRequests.isEmpty()) 3 else 4 + paymentRequests.size
+    val historyItemIndex = if (paymentRequests.isEmpty()) 4 else 5 + paymentRequests.size
 
     Box(
         modifier = modifier
@@ -155,6 +163,15 @@ fun WalletScreen(
                             listState.animateScrollToItem(historyItemIndex)
                         }
                     }
+                )
+            }
+
+            item {
+                ReferAndEarnCard(
+                    player = player,
+                    referredPlayers = referredPlayers,
+                    onClaimReferCode = onClaimReferCode,
+                    onCopyFeedback = onCopyFeedback
                 )
             }
 
@@ -353,6 +370,353 @@ private fun HeroSummaryPill(
                 ),
                 color = Color.White
             )
+        }
+    }
+}
+
+@Composable
+private fun ReferAndEarnCard(
+    player: PlayerAccount,
+    referredPlayers: List<PlayerAccount>,
+    onClaimReferCode: (String) -> Unit,
+    onCopyFeedback: (String) -> Unit
+) {
+    val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
+    var claimCodeInput by rememberSaveable { mutableStateOf("") }
+    val myReferCode = player.referralCode.ifBlank { ArenaRepository.formatPlayerReferCode(player.id) }
+    val bonusEarned = referredPlayers.size * ArenaRepository.REFERRAL_BONUS_COINS
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = ArenaCard),
+        border = BorderStroke(1.dp, ArenaOrange.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("wallet_refer_earn_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CardGiftcard,
+                        contentDescription = null,
+                        tint = ArenaOrange,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.refer_earn_title),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = ArenaTextPrimary
+                    )
+                }
+                Surface(shape = RoundedCornerShape(6.dp), color = ArenaOrangeContainer) {
+                    Text(
+                        text = stringResource(R.string.refer_earn_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ArenaOrange,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.refer_earn_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = ArenaTextSecondary
+            )
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ArenaObsidian.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, ArenaEmerald.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.refer_your_code_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ArenaTextMuted
+                    )
+                    Text(
+                        text = myReferCode,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontFamily = ChakraPetchFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = ArenaEmerald,
+                        modifier = Modifier.testTag("wallet_my_refer_code")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(myReferCode))
+                                onCopyFeedback("Refer Code ($myReferCode)")
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, ArenaEmerald),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ArenaEmerald),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("wallet_copy_refer_code_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = stringResource(R.string.refer_copy_code_button),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                val shareText = context.getString(R.string.refer_share_message, myReferCode)
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                val launched = runCatching {
+                                    context.startActivity(Intent.createChooser(sendIntent, null))
+                                    true
+                                }.getOrDefault(false)
+                                if (!launched) {
+                                    clipboardManager.setText(AnnotatedString(myReferCode))
+                                    onCopyFeedback("Refer Code ($myReferCode)")
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ArenaOrange,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("wallet_share_refer_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = stringResource(R.string.refer_share_button),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ArenaSlate,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = stringResource(R.string.refer_friends_joined_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ArenaTextMuted
+                        )
+                        Text(
+                            text = "${referredPlayers.size}",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = ChakraPetchFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = ArenaTextPrimary
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ArenaEmeraldSurface,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = stringResource(R.string.refer_bonus_earned_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ArenaEmerald
+                        )
+                        Text(
+                            text = "₹$bonusEarned",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = ChakraPetchFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = ArenaEmerald
+                        )
+                    }
+                }
+            }
+
+            if (player.referredByCode.isBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.refer_claim_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ArenaTextPrimary
+                    )
+                    OutlinedTextField(
+                        value = claimCodeInput,
+                        onValueChange = { claimCodeInput = it.take(32) },
+                        label = { Text(stringResource(R.string.auth_refer_code_label)) },
+                        placeholder = { Text(stringResource(R.string.auth_refer_code_hint)) },
+                        singleLine = true,
+                        colors = arenaTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("wallet_refer_code_input")
+                    )
+                    Button(
+                        onClick = {
+                            onClaimReferCode(claimCodeInput)
+                            claimCodeInput = ""
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ArenaEmerald,
+                            contentColor = ArenaObsidian
+                        ),
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("wallet_claim_refer_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.refer_claim_button),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ArenaEmeraldSurface,
+                    border = BorderStroke(1.dp, ArenaEmerald.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = ArenaEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(
+                                    R.string.refer_claimed_badge,
+                                    player.referredByCode,
+                                    player.referralBonusAmount
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ArenaEmerald
+                            )
+                            if (player.referredByName.isNotBlank() &&
+                                !player.referredByName.equals(player.referredByCode, ignoreCase = true)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.admin_player_referred_by_format,
+                                        player.referredByName,
+                                        player.referredByCode
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ArenaTextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (referredPlayers.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.refer_friends_list_title, referredPlayers.size),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ArenaOrange
+                    )
+                    referredPlayers.forEach { friend ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ArenaObsidian.copy(alpha = 0.5f))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = friend.displayName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = ArenaTextPrimary
+                                )
+                                Text(
+                                    text = "FF ID: ${friend.ffUid}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ArenaTextMuted
+                                )
+                            }
+                            Surface(shape = RoundedCornerShape(6.dp), color = ArenaEmeraldSurface) {
+                                Text(
+                                    text = "+₹${ArenaRepository.REFERRAL_BONUS_COINS} Bonus",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ArenaEmerald,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

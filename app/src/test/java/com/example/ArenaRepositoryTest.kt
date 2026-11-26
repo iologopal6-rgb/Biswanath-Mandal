@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.local.ArenaConfigEntity
 import com.example.data.local.ArenaDao
+import com.example.data.local.BannedFfUidEntity
 import com.example.data.local.CoinPaymentRequestEntity
 import com.example.data.local.DepositOutcome
 import com.example.data.local.JoinOutcome
@@ -19,6 +20,7 @@ import com.example.data.repository.AuthResult
 import com.example.data.repository.PaymentRequestStatus
 import com.example.data.repository.PaymentRequestType
 import com.example.data.repository.PrizePoolTier
+import com.example.data.repository.ReferralClaimOutcome
 import com.example.data.repository.SessionRole
 import com.example.data.repository.TicketStatus
 import com.example.data.repository.TransactionType
@@ -43,6 +45,7 @@ private class FakeArenaDao : ArenaDao {
     private val txFlow = MutableStateFlow<List<WalletTransactionEntity>>(emptyList())
     private val requestsFlow = MutableStateFlow<List<CoinPaymentRequestEntity>>(emptyList())
     private val ticketsFlow = MutableStateFlow<List<SupportTicketEntity>>(emptyList())
+    private val bannedFfUidsFlow = MutableStateFlow<List<BannedFfUidEntity>>(emptyList())
 
     private var playerSeq = 1L
     private var matchSeq = 10
@@ -100,6 +103,92 @@ private class FakeArenaDao : ArenaDao {
         return updated
     }
 
+    override fun observeReferredPlayers(referrerId: Long): Flow<List<PlayerAccountEntity>> =
+        playersFlow.map { list ->
+            list.filter { it.referredByPlayerId == referrerId }
+                .sortedByDescending { it.createdAtMillis }
+        }
+
+    override suspend fun updatePlayerReferralInfo(
+        playerId: Long,
+        referrerId: Long?,
+        referrerName: String,
+        referCodeUsed: String,
+        bonusAmount: Int
+    ) {
+        playersFlow.value = playersFlow.value.map { p ->
+            if (p.id == playerId) {
+                p.copy(
+                    referredByPlayerId = referrerId,
+                    referredByName = referrerName,
+                    referredByCode = referCodeUsed,
+                    referralBonusAmount = bonusAmount
+                )
+            } else p
+        }
+    }
+
+    override suspend fun updatePlayerBanStatus(
+        playerId: Long,
+        isBanned: Boolean,
+        banReason: String,
+        bannedAtMillis: Long?
+    ) {
+        playersFlow.value = playersFlow.value.map { p ->
+            if (p.id == playerId) {
+                p.copy(isBanned = isBanned, banReason = banReason, bannedAtMillis = bannedAtMillis)
+            } else p
+        }
+    }
+
+    override suspend fun updatePlayersBanStatusByFfUid(
+        ffUid: String,
+        isBanned: Boolean,
+        banReason: String,
+        bannedAtMillis: Long?
+    ) {
+        playersFlow.value = playersFlow.value.map { p ->
+            if (p.ffUid.equals(ffUid, ignoreCase = true)) {
+                p.copy(isBanned = isBanned, banReason = banReason, bannedAtMillis = bannedAtMillis)
+            } else p
+        }
+    }
+
+    override fun observeBannedFfUids(): Flow<List<BannedFfUidEntity>> =
+        bannedFfUidsFlow.map { list -> list.sortedByDescending { it.bannedAtMillis } }
+
+    override suspend fun getBannedFfUid(ffUid: String): BannedFfUidEntity? =
+        bannedFfUidsFlow.value.firstOrNull { it.ffUid.equals(ffUid, ignoreCase = true) }
+
+    override suspend fun upsertBannedFfUid(entity: BannedFfUidEntity) {
+        bannedFfUidsFlow.value = bannedFfUidsFlow.value.filterNot {
+            it.ffUid.equals(entity.ffUid, ignoreCase = true)
+        } + entity
+    }
+
+    override suspend fun deleteBannedFfUid(ffUid: String) {
+        bannedFfUidsFlow.value = bannedFfUidsFlow.value.filterNot {
+            it.ffUid.equals(ffUid, ignoreCase = true)
+        }
+    }
+
+    override suspend fun clearSessionIfPlayer(playerId: Long) {
+        val current = sessionFlow.value
+        if (current != null && current.role == "PLAYER" && current.activePlayerId == playerId) {
+            sessionFlow.value = SessionStateEntity(id = 1, role = "NONE", activePlayerId = null)
+        }
+    }
+
+    override suspend fun clearSessionIfFfUid(ffUid: String) {
+        val current = sessionFlow.value
+        if (current != null && current.role == "PLAYER" && current.activePlayerId != null) {
+            val player = playersFlow.value.firstOrNull { it.id == current.activePlayerId }
+            if (player != null && player.ffUid.equals(ffUid, ignoreCase = true)) {
+                sessionFlow.value = SessionStateEntity(id = 1, role = "NONE", activePlayerId = null)
+            }
+        }
+    }
+
     override fun observeConfig(): Flow<ArenaConfigEntity?> = configFlow
     override suspend fun getConfig(): ArenaConfigEntity? = configFlow.value
     override suspend fun upsertConfig(config: ArenaConfigEntity) {
@@ -133,6 +222,12 @@ private class FakeArenaDao : ArenaDao {
     override suspend fun updateTournamentPrizePool(matchId: Int, prizePool: Int, prizeBreakdown: String) {
         matchesFlow.value = matchesFlow.value.map {
             if (it.id == matchId) it.copy(prizePool = prizePool, prizeBreakdown = prizeBreakdown) else it
+        }
+    }
+
+    override suspend fun updateTournamentRules(matchId: Int, rulesText: String) {
+        matchesFlow.value = matchesFlow.value.map {
+            if (it.id == matchId) it.copy(rulesText = rulesText) else it
         }
     }
 
@@ -569,5 +664,194 @@ class ArenaRepositoryTest {
         assertEquals("₹500", updatedBermuda.prizePoolList[0].prizeText)
         assertEquals("2nd Place", updatedBermuda.prizePoolList[1].rankLabel)
         assertEquals("₹200", updatedBermuda.prizePoolList[2].prizeText)
+    }
+
+    @Test
+    fun `admin searches player by ff id number and adds coins to player wallet`() = runBlocking {
+        val repo = ArenaRepository(FakeArenaDao())
+        repo.ensureSeeded()
+
+        assertEquals(AuthResult.Success, repo.registerPlayer("RajuFF", "raju99", "7788990011", "pass123"))
+        assertEquals(AuthResult.Success, repo.registerPlayer("OtherPlayer", "other1", "1122334455", "pass123"))
+
+        assertEquals(AuthResult.Success, repo.loginAdmin("Biswanath@123"))
+        val allPlayers = repo.allPlayers.first()
+
+        val matchedByFfId = ArenaRepository.filterPlayersByFfIdOrName(allPlayers, "7788990011")
+        assertEquals(1, matchedByFfId.size)
+        val foundPlayer = matchedByFfId.first()
+        assertEquals("RajuFF", foundPlayer.displayName)
+        assertEquals(0, foundPlayer.balance)
+
+        repo.addCoinsToPlayerAccount(foundPlayer.id, 150, "FF ID Direct Credit")
+
+        val updatedPlayer = repo.allPlayers.first().first { it.id == foundPlayer.id }
+        assertEquals(150, updatedPlayer.balance)
+        val txs = repo.observeTransactionsForPlayer(foundPlayer.id).first()
+        assertEquals(1, txs.size)
+        assertEquals(150, txs.first().amount)
+        assertEquals("FF ID Direct Credit", txs.first().subtitle)
+    }
+
+    @Test
+    fun `tournament rules are shown to players and editable by admin`() = runBlocking {
+        val repo = ArenaRepository(FakeArenaDao())
+        repo.ensureSeeded()
+
+        val initial = repo.adminMatches.first().first { it.id == 1 }
+        assertTrue(initial.rules.isNotEmpty())
+
+        assertEquals(AuthResult.Success, repo.loginAdmin("Biswanath@123"))
+        repo.updateTournamentRules(
+            matchId = initial.id,
+            rules = listOf(
+                "Only mobile players allowed; no PC emulators.",
+                "Screen recording is mandatory for top-3 winners."
+            )
+        )
+
+        assertEquals(AuthResult.Success, repo.loginDemoPlayer())
+        val playerId = repo.session.first().activePlayer!!.id
+        val updated = repo.observeMatchesForPlayer(playerId).first().first { it.id == 1 }
+        assertEquals(2, updated.rules.size)
+        assertEquals("Only mobile players allowed; no PC emulators.", updated.rules[0])
+        assertEquals("Screen recording is mandatory for top-3 winners.", updated.rules[1])
+    }
+
+    @Test
+    fun `old player refers new player on signup and both receive 5 coins with admin visibility`() = runBlocking {
+        val repo = ArenaRepository(FakeArenaDao())
+        repo.ensureSeeded()
+
+        assertEquals(AuthResult.Success, repo.registerPlayer("OldPro", "oldpro1", "55001122", "pass123"))
+        val oldPlayer = repo.session.first().activePlayer!!
+        assertEquals(0, oldPlayer.balance)
+        assertEquals("FFARENA-${oldPlayer.id}", oldPlayer.referralCode)
+        repo.logout()
+
+        // Invalid refer code rejected
+        assertEquals(
+            AuthResult.InvalidReferralCode,
+            repo.registerPlayer("NewNoob", "newnoob1", "66001122", "pass123", referCode = "BADCODE")
+        )
+
+        // Valid refer code credits +5 to new player AND +5 to old player
+        assertEquals(
+            AuthResult.Success,
+            repo.registerPlayer("Rekha", "rekha01", "77001122", "pass123", referCode = oldPlayer.referralCode)
+        )
+        val newPlayer = repo.session.first().activePlayer!!
+        assertEquals(5, newPlayer.balance)
+        assertEquals(oldPlayer.id, newPlayer.referredByPlayerId)
+        assertEquals("OldPro", newPlayer.referredByName)
+        assertEquals(oldPlayer.referralCode, newPlayer.referredByCode)
+        assertEquals(5, newPlayer.referralBonusAmount)
+
+        val updatedOldPlayer = repo.allPlayers.first().first { it.id == oldPlayer.id }
+        assertEquals(5, updatedOldPlayer.balance)
+        val oldReferred = repo.observeReferredPlayers(oldPlayer.id).first()
+        assertEquals(1, oldReferred.size)
+        assertEquals("Rekha", oldReferred.first().displayName)
+
+        // Admin sees Rekha's refer joined status and OldPro's referral bonus
+        assertEquals(AuthResult.Success, repo.loginAdmin("Biswanath@123"))
+        val adminPlayers = repo.allPlayers.first()
+        val rekhaInAdmin = adminPlayers.first { it.displayName == "Rekha" }
+        assertEquals(oldPlayer.referralCode, rekhaInAdmin.referredByCode)
+        assertEquals(5, rekhaInAdmin.referralBonusAmount)
+    }
+
+    @Test
+    fun `logged in player can claim friend or FF ARENA refer code once and self referral is blocked`() = runBlocking {
+        val repo = ArenaRepository(FakeArenaDao())
+        repo.ensureSeeded()
+
+        assertEquals(AuthResult.Success, repo.registerPlayer("Arjun", "arjun1", "10101010", "pass123"))
+        val arjun = repo.session.first().activePlayer!!
+        repo.logout()
+
+        assertEquals(AuthResult.Success, repo.registerPlayer("Kiran", "kiran1", "20202020", "pass123"))
+        val kiran = repo.session.first().activePlayer!!
+        assertEquals(0, kiran.balance)
+
+        // Self-referral blocked
+        assertEquals(
+            ReferralClaimOutcome.SELF_REFERRAL,
+            repo.claimReferralCode(kiran.id, kiran.referralCode)
+        )
+
+        // Post-login claim with normalized friend code (lowercase / space) succeeds (+5 both)
+        assertEquals(
+            ReferralClaimOutcome.SUCCESS,
+            repo.claimReferralCode(kiran.id, "ff arena ${arjun.id}")
+        )
+        val updatedKiran = repo.session.first().activePlayer!!
+        assertEquals(5, updatedKiran.balance)
+        assertEquals(arjun.referralCode, updatedKiran.referredByCode)
+        assertEquals(5, repo.allPlayers.first().first { it.id == arjun.id }.balance)
+
+        // Duplicate claim blocked
+        assertEquals(
+            ReferralClaimOutcome.ALREADY_CLAIMED,
+            repo.claimReferralCode(kiran.id, "FF ARENA")
+        )
+
+        // New user claiming app promo code "FF ARENA" gets +5 coins
+        repo.logout()
+        assertEquals(AuthResult.Success, repo.registerPlayer("Vikram", "vikram1", "30303030", "pass123"))
+        val vikram = repo.session.first().activePlayer!!
+        assertEquals(ReferralClaimOutcome.SUCCESS, repo.claimReferralCode(vikram.id, "FF ARENA"))
+        val updatedVikram = repo.session.first().activePlayer!!
+        assertEquals(5, updatedVikram.balance)
+        assertEquals("FF ARENA", updatedVikram.referredByCode)
+    }
+
+    @Test
+    fun `admin can ban and unban player account and free fire id blocking login signup and match join`() = runBlocking {
+        val repo = ArenaRepository(FakeArenaDao())
+        repo.ensureSeeded()
+
+        assertEquals(AuthResult.Success, repo.registerPlayer("CheaterX", "cheater1", "9900112233", "pass123"))
+        val cheater = repo.session.first().activePlayer!!
+        assertEquals(SessionRole.PLAYER, repo.session.first().role)
+
+        // Admin bans CheaterX by player ID and FF UID -> logs out active session and records ban
+        repo.banPlayerOrFfUid(
+            playerId = cheater.id,
+            ffUid = cheater.ffUid,
+            playerName = cheater.displayName,
+            reason = "Hacking / Mod Menu"
+        )
+        assertEquals(SessionRole.NONE, repo.session.first().role)
+
+        val bannedAccount = repo.allPlayers.first().first { it.id == cheater.id }
+        assertTrue(bannedAccount.isBanned)
+        assertEquals("Hacking / Mod Menu", bannedAccount.banReason)
+        assertTrue(repo.bannedFfUids.first().any { it.ffUid == "9900112233" })
+
+        // Banned player login rejected
+        assertEquals(
+            AuthResult.AccountBanned("Hacking / Mod Menu"),
+            repo.loginPlayer("cheater1", "pass123")
+        )
+
+        // New signup with banned FF UID rejected
+        assertEquals(
+            AuthResult.AccountBanned("Hacking / Mod Menu"),
+            repo.registerPlayer("CheaterAlt", "cheater2", "9900112233", "pass123")
+        )
+
+        // Another player trying to join a match using a banned FF UID is rejected
+        assertEquals(AuthResult.Success, repo.registerPlayer("CleanUser", "clean1", "4455667788", "pass123"))
+        val clean = repo.session.first().activePlayer!!
+        repo.addCoinsToPlayerAccount(clean.id, 100, "Test")
+        val match = repo.observeMatchesForPlayer(clean.id).first().first { it.id == 1 }
+        assertEquals(JoinOutcome.PLAYER_BANNED, repo.joinMatch(clean.id, match, "9900112233"))
+
+        // Admin unbans CheaterX -> login works again
+        repo.unbanPlayerOrFfUid(cheater.id, cheater.ffUid)
+        assertFalse(repo.allPlayers.first().first { it.id == cheater.id }.isBanned)
+        assertEquals(AuthResult.Success, repo.loginPlayer("cheater1", "pass123"))
+        assertEquals(SessionRole.PLAYER, repo.session.first().role)
     }
 }

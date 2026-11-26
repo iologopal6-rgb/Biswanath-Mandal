@@ -12,9 +12,11 @@ import com.example.data.local.WithdrawOutcome
 import com.example.data.repository.ArenaConfig
 import com.example.data.repository.ArenaRepository
 import com.example.data.repository.AuthResult
+import com.example.data.repository.BannedFfUid
 import com.example.data.repository.JoinedPlayerRecord
 import com.example.data.repository.PlayerAccount
 import com.example.data.repository.PrizePoolTier
+import com.example.data.repository.ReferralClaimOutcome
 import com.example.data.repository.SessionRole
 import com.example.data.repository.TournamentMatch
 import com.example.data.repository.TransactionType
@@ -70,9 +72,10 @@ class ArenaViewModel(
                 val rosterFlow = combine(
                     repository.adminMatches,
                     repository.allPlayers,
-                    repository.allJoinedPlayers
-                ) { matches, players, joinedPlayers ->
-                    AdminRosterBundle(matches, players, joinedPlayers)
+                    repository.allJoinedPlayers,
+                    repository.bannedFfUids
+                ) { matches, players, joinedPlayers, bannedUids ->
+                    AdminRosterBundle(matches, players, joinedPlayers, bannedUids)
                 }
                 combine(
                     repository.config,
@@ -86,7 +89,8 @@ class ArenaViewModel(
                         players = roster.players,
                         joinedPlayers = roster.joinedPlayers,
                         paymentRequests = requests,
-                        supportTickets = tickets
+                        supportTickets = tickets,
+                        bannedFfUids = roster.bannedFfUids
                     )
                 }
             }
@@ -102,9 +106,10 @@ class ArenaViewModel(
                         repository.observeMatchesForPlayer(player.id),
                         repository.observeTransactionsForPlayer(player.id),
                         repository.observePaymentRequestsForPlayer(player.id),
-                        repository.observeTicketsForPlayer(player.id)
-                    ) { matches, txs, requests, tickets ->
-                        PlayerDataBundle(matches, txs, requests, tickets)
+                        repository.observeTicketsForPlayer(player.id),
+                        repository.observeReferredPlayers(player.id)
+                    ) { matches, txs, requests, tickets, referred ->
+                        PlayerDataBundle(matches, txs, requests, tickets, referred)
                     }
 
                     combine(
@@ -142,6 +147,7 @@ class ArenaViewModel(
                             filteredTransactions = filteredTxs,
                             paymentRequests = bundle.requests,
                             supportTickets = bundle.tickets,
+                            referredPlayers = bundle.referredPlayers,
                             totalDeposited = totalDeposited,
                             totalWithdrawn = totalWithdrawn,
                             selectedFilter = matchFilter,
@@ -171,9 +177,14 @@ class ArenaViewModel(
             return
         }
         viewModelScope.launch {
-            when (repository.loginPlayer(identifier, password)) {
+            when (val result = repository.loginPlayer(identifier, password)) {
                 AuthResult.Success -> Unit
-                AuthResult.InvalidCredentials, AuthResult.AccountAlreadyExists -> {
+                is AuthResult.AccountBanned -> {
+                    _events.emit(ArenaEvent.ShowMessage(formatBanMessage(result.reason)))
+                }
+                AuthResult.InvalidCredentials,
+                AuthResult.AccountAlreadyExists,
+                AuthResult.InvalidReferralCode -> {
                     _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.auth_invalid_credentials)))
                 }
             }
@@ -184,17 +195,24 @@ class ArenaViewModel(
         displayName: String,
         identifier: String,
         ffUid: String,
-        password: String
+        password: String,
+        referCode: String = ""
     ) {
         if (displayName.isBlank() || identifier.isBlank() || ffUid.isBlank() || password.length < 4) {
             _events.tryEmit(ArenaEvent.ShowMessage(application.getString(R.string.auth_fill_all_fields)))
             return
         }
         viewModelScope.launch {
-            when (repository.registerPlayer(displayName, identifier, ffUid, password)) {
+            when (val result = repository.registerPlayer(displayName, identifier, ffUid, password, referCode)) {
                 AuthResult.Success -> Unit
+                is AuthResult.AccountBanned -> {
+                    _events.emit(ArenaEvent.ShowMessage(formatBanMessage(result.reason)))
+                }
                 AuthResult.AccountAlreadyExists -> {
                     _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.auth_account_exists)))
+                }
+                AuthResult.InvalidReferralCode -> {
+                    _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.auth_invalid_refer_code)))
                 }
                 AuthResult.InvalidCredentials -> {
                     _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.auth_fill_all_fields)))
@@ -203,9 +221,31 @@ class ArenaViewModel(
         }
     }
 
+    fun onClaimReferralCode(referCode: String) {
+        val currentState = uiStatus.value as? ArenaUiStatus.PlayerReady ?: return
+        if (referCode.isBlank()) {
+            _events.tryEmit(ArenaEvent.ShowMessage(application.getString(R.string.auth_invalid_refer_code)))
+            return
+        }
+        viewModelScope.launch {
+            val msgRes = when (repository.claimReferralCode(currentState.player.id, referCode)) {
+                ReferralClaimOutcome.SUCCESS -> R.string.refer_claim_success
+                ReferralClaimOutcome.ALREADY_CLAIMED -> R.string.refer_claim_already_used
+                ReferralClaimOutcome.SELF_REFERRAL -> R.string.refer_claim_self_error
+                ReferralClaimOutcome.INVALID_CODE -> R.string.auth_invalid_refer_code
+            }
+            _events.emit(ArenaEvent.ShowMessage(application.getString(msgRes)))
+        }
+    }
+
     fun onDemoPlayerLogin() {
         viewModelScope.launch {
-            repository.loginDemoPlayer()
+            when (val result = repository.loginDemoPlayer()) {
+                is AuthResult.AccountBanned -> {
+                    _events.emit(ArenaEvent.ShowMessage(formatBanMessage(result.reason)))
+                }
+                else -> Unit
+            }
         }
     }
 
@@ -217,7 +257,10 @@ class ArenaViewModel(
         viewModelScope.launch {
             when (repository.loginAdmin(password)) {
                 AuthResult.Success -> Unit
-                AuthResult.InvalidCredentials, AuthResult.AccountAlreadyExists -> {
+                is AuthResult.AccountBanned,
+                AuthResult.InvalidCredentials,
+                AuthResult.AccountAlreadyExists,
+                AuthResult.InvalidReferralCode -> {
                     _events.emit(
                         ArenaEvent.ShowMessage(application.getString(R.string.auth_invalid_admin_password))
                     )
@@ -225,6 +268,13 @@ class ArenaViewModel(
             }
         }
     }
+
+    private fun formatBanMessage(reason: String): String =
+        if (reason.isBlank()) {
+            application.getString(R.string.auth_account_banned_default)
+        } else {
+            application.getString(R.string.auth_account_banned_with_reason, reason)
+        }
 
     fun onLogout() {
         viewModelScope.launch {
@@ -295,6 +345,10 @@ class ArenaViewModel(
                             navigateToWalletAction = true
                         )
                     )
+                }
+                JoinOutcome.PLAYER_BANNED -> {
+                    _pendingJoinMatch.value = null
+                    _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.auth_account_banned_default)))
                 }
                 JoinOutcome.ALREADY_JOINED, JoinOutcome.NOT_FOUND -> {
                     _pendingJoinMatch.value = null
@@ -436,7 +490,8 @@ class ArenaViewModel(
         roomId: String,
         roomPass: String,
         mapKey: String,
-        prizePoolList: List<PrizePoolTier> = emptyList()
+        prizePoolList: List<PrizePoolTier> = emptyList(),
+        rules: List<String> = emptyList()
     ) {
         if (title.isBlank() || timeLabel.isBlank() || maxSlots <= 0) {
             _events.tryEmit(ArenaEvent.ShowMessage(application.getString(R.string.auth_fill_all_fields)))
@@ -454,7 +509,8 @@ class ArenaViewModel(
                 roomId = roomId.ifBlank { "TBD" },
                 roomPass = roomPass.ifBlank { "TBD" },
                 mapKey = mapKey,
-                prizePoolList = prizePoolList
+                prizePoolList = prizePoolList,
+                rules = rules
             )
             _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.admin_tournament_created)))
         }
@@ -470,7 +526,8 @@ class ArenaViewModel(
         newMaxSlots: Int,
         newRoomId: String,
         newRoomPass: String,
-        newPrizePoolList: List<PrizePoolTier> = match.prizePoolList
+        newPrizePoolList: List<PrizePoolTier> = match.prizePoolList,
+        newRules: List<String> = match.rules
     ) {
         if (newTitle.isBlank() || newTimeLabel.isBlank() || newMaxSlots <= 0) {
             _events.tryEmit(ArenaEvent.ShowMessage(application.getString(R.string.auth_fill_all_fields)))
@@ -487,7 +544,8 @@ class ArenaViewModel(
                 newMaxSlots = newMaxSlots.coerceAtLeast(2),
                 newRoomId = newRoomId.ifBlank { "TBD" },
                 newRoomPass = newRoomPass.ifBlank { "TBD" },
-                newPrizePoolList = newPrizePoolList
+                newPrizePoolList = newPrizePoolList,
+                newRules = newRules
             )
             _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.admin_tournament_saved)))
         }
@@ -501,6 +559,16 @@ class ArenaViewModel(
         viewModelScope.launch {
             repository.updateTournamentPrizePoolList(matchId, newPrizePool, tiers)
             _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.admin_prize_pool_saved)))
+        }
+    }
+
+    fun onAdminUpdateTournamentRules(
+        matchId: Int,
+        rules: List<String>
+    ) {
+        viewModelScope.launch {
+            repository.updateTournamentRules(matchId, rules)
+            _events.emit(ArenaEvent.ShowMessage(application.getString(R.string.admin_rules_saved)))
         }
     }
 
@@ -533,6 +601,35 @@ class ArenaViewModel(
         }
     }
 
+    fun onAdminBanPlayer(playerId: Long?, ffUid: String, playerName: String, reason: String) {
+        val cleanUid = ffUid.trim()
+        if (playerId == null && cleanUid.isEmpty()) {
+            _events.tryEmit(ArenaEvent.ShowMessage(application.getString(R.string.admin_ban_invalid_uid)))
+            return
+        }
+        val targetLabel = playerName.trim().ifBlank { "FF ID: $cleanUid" }
+        viewModelScope.launch {
+            repository.banPlayerOrFfUid(playerId, cleanUid, playerName, reason)
+            _events.emit(
+                ArenaEvent.ShowMessage(
+                    application.getString(R.string.admin_player_banned_success, targetLabel)
+                )
+            )
+        }
+    }
+
+    fun onAdminUnbanPlayer(playerId: Long?, ffUid: String, playerName: String) {
+        val targetLabel = playerName.trim().ifBlank { "FF ID: ${ffUid.trim()}" }
+        viewModelScope.launch {
+            repository.unbanPlayerOrFfUid(playerId, ffUid)
+            _events.emit(
+                ArenaEvent.ShowMessage(
+                    application.getString(R.string.admin_player_unbanned_success, targetLabel)
+                )
+            )
+        }
+    }
+
     fun onAdminProcessPaymentRequest(requestId: Long, approve: Boolean, adminNote: String = "") {
         viewModelScope.launch {
             repository.processPaymentRequest(requestId, approve, adminNote)
@@ -556,13 +653,15 @@ class ArenaViewModel(
         val matches: List<TournamentMatch>,
         val transactions: List<com.example.data.repository.WalletTransaction>,
         val requests: List<com.example.data.repository.CoinPaymentRequest>,
-        val tickets: List<com.example.data.repository.SupportTicket>
+        val tickets: List<com.example.data.repository.SupportTicket>,
+        val referredPlayers: List<PlayerAccount>
     )
 
     private data class AdminRosterBundle(
         val matches: List<TournamentMatch>,
         val players: List<PlayerAccount>,
-        val joinedPlayers: List<JoinedPlayerRecord>
+        val joinedPlayers: List<JoinedPlayerRecord>,
+        val bannedFfUids: List<BannedFfUid>
     )
 }
 

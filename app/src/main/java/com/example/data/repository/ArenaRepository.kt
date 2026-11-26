@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import com.example.data.local.ArenaConfigEntity
 import com.example.data.local.ArenaDao
+import com.example.data.local.BannedFfUidEntity
 import com.example.data.local.CoinPaymentRequestEntity
 import com.example.data.local.DepositOutcome
 import com.example.data.local.JoinOutcome
@@ -40,7 +41,22 @@ data class PlayerAccount(
     val identifier: String,
     val ffUid: String,
     val balance: Int,
-    val createdAtMillis: Long
+    val createdAtMillis: Long,
+    val referralCode: String = "",
+    val referredByPlayerId: Long? = null,
+    val referredByName: String = "",
+    val referredByCode: String = "",
+    val referralBonusAmount: Int = 0,
+    val isBanned: Boolean = false,
+    val banReason: String = "",
+    val bannedAtMillis: Long? = null
+)
+
+data class BannedFfUid(
+    val ffUid: String,
+    val playerName: String,
+    val reason: String,
+    val bannedAtMillis: Long
 )
 
 data class ArenaConfig(
@@ -70,7 +86,8 @@ data class TournamentMatch(
     val roomId: String,
     val roomPass: String,
     val mapKey: String,
-    val prizePoolList: List<PrizePoolTier> = emptyList()
+    val prizePoolList: List<PrizePoolTier> = emptyList(),
+    val rules: List<String> = emptyList()
 ) {
     val remainingSlots: Int get() = (maxSlots - joinedSlots).coerceAtLeast(0)
     val fillFraction: Float
@@ -155,6 +172,15 @@ sealed interface AuthResult {
     data object Success : AuthResult
     data object InvalidCredentials : AuthResult
     data object AccountAlreadyExists : AuthResult
+    data object InvalidReferralCode : AuthResult
+    data class AccountBanned(val reason: String = "") : AuthResult
+}
+
+enum class ReferralClaimOutcome {
+    SUCCESS,
+    INVALID_CODE,
+    ALREADY_CLAIMED,
+    SELF_REFERRAL
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -173,7 +199,7 @@ class ArenaRepository(private val dao: ArenaDao) {
                     flowOf(ActiveSession(role = SessionRole.NONE))
                 } else {
                     dao.observePlayerById(playerId).map { entity ->
-                        if (entity != null) {
+                        if (entity != null && !entity.isBanned) {
                             ActiveSession(role = SessionRole.PLAYER, activePlayer = entity.toDomain())
                         } else {
                             ActiveSession(role = SessionRole.NONE)
@@ -192,6 +218,15 @@ class ArenaRepository(private val dao: ArenaDao) {
     val allPlayers: Flow<List<PlayerAccount>> = dao.observeAllPlayers().map { list ->
         list.map { it.toDomain() }
     }
+
+    val bannedFfUids: Flow<List<BannedFfUid>> = dao.observeBannedFfUids().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    fun observeReferredPlayers(referrerId: Long): Flow<List<PlayerAccount>> =
+        dao.observeReferredPlayers(referrerId).map { list ->
+            list.map { it.toDomain() }
+        }
 
     val adminMatches: Flow<List<TournamentMatch>> = dao.observeMatches().map { list ->
         list.map { it.toDomain(isJoined = false, registeredUid = null) }
@@ -309,18 +344,31 @@ class ArenaRepository(private val dao: ArenaDao) {
         displayName: String,
         identifier: String,
         ffUid: String,
-        password: String
+        password: String,
+        referCode: String = ""
     ): AuthResult = withContext(Dispatchers.IO) {
         ensureSeeded()
         val cleanId = identifier.trim()
+        val cleanFfUid = ffUid.trim()
+        val uidBan = dao.getBannedFfUid(cleanFfUid)
+        if (uidBan != null) {
+            return@withContext AuthResult.AccountBanned(uidBan.reason)
+        }
         if (dao.getPlayerByIdentifier(cleanId) != null) {
             return@withContext AuthResult.AccountAlreadyExists
         }
+        val cleanReferCode = referCode.trim()
+        val resolvedReferral = if (cleanReferCode.isNotEmpty()) {
+            resolveReferCode(cleanReferCode) ?: return@withContext AuthResult.InvalidReferralCode
+        } else {
+            null
+        }
+        val cleanName = displayName.trim()
         val salt = AuthSecurity.generateSaltHex()
         val hash = AuthSecurity.hashPassword(salt, password)
         val playerId = dao.insertPlayer(
             PlayerAccountEntity(
-                displayName = displayName.trim(),
+                displayName = cleanName,
                 identifier = cleanId,
                 ffUid = ffUid.trim(),
                 passwordSalt = salt,
@@ -328,8 +376,72 @@ class ArenaRepository(private val dao: ArenaDao) {
                 balance = 0
             )
         )
+        if (resolvedReferral != null) {
+            val (referrerId, referrerName) = resolvedReferral
+            val canonicalCode = if (referrerId != null) formatPlayerReferCode(referrerId) else APP_REFER_CODE
+            dao.applyReferralBonusAtomic(
+                newPlayerId = playerId,
+                referrerId = referrerId,
+                referrerName = referrerName,
+                referCodeUsed = canonicalCode,
+                bonusAmount = REFERRAL_BONUS_COINS,
+                newPlayerTxTitle = "Referral Join Bonus",
+                newPlayerTxSubtitle = "Joined with Refer Code: $canonicalCode",
+                referrerTxTitle = "Referral Bonus ($cleanName)",
+                referrerTxSubtitle = "New player joined using your FF Arena refer code"
+            )
+        }
         dao.upsertSession(SessionStateEntity(id = 1, role = "PLAYER", activePlayerId = playerId))
         AuthResult.Success
+    }
+
+    suspend fun claimReferralCode(
+        playerId: Long,
+        referCode: String
+    ): ReferralClaimOutcome = withContext(Dispatchers.IO) {
+        ensureSeeded()
+        val player = dao.getPlayerById(playerId) ?: return@withContext ReferralClaimOutcome.INVALID_CODE
+        if (player.referredByCode.isNotBlank()) {
+            return@withContext ReferralClaimOutcome.ALREADY_CLAIMED
+        }
+        val resolved = resolveReferCode(referCode) ?: return@withContext ReferralClaimOutcome.INVALID_CODE
+        val (referrerId, referrerName) = resolved
+        if (referrerId != null && referrerId == playerId) {
+            return@withContext ReferralClaimOutcome.SELF_REFERRAL
+        }
+        val canonicalCode = if (referrerId != null) formatPlayerReferCode(referrerId) else APP_REFER_CODE
+        val applied = dao.applyReferralBonusAtomic(
+            newPlayerId = playerId,
+            referrerId = referrerId,
+            referrerName = referrerName,
+            referCodeUsed = canonicalCode,
+            bonusAmount = REFERRAL_BONUS_COINS,
+            newPlayerTxTitle = "Referral Login Bonus",
+            newPlayerTxSubtitle = "Applied Refer Code: $canonicalCode",
+            referrerTxTitle = "Referral Bonus (${player.displayName})",
+            referrerTxSubtitle = "${player.displayName} joined using your FF Arena refer code"
+        )
+        if (applied) ReferralClaimOutcome.SUCCESS else ReferralClaimOutcome.ALREADY_CLAIMED
+    }
+
+    private suspend fun resolveReferCode(rawCode: String): Pair<Long?, String>? {
+        val normalized = rawCode
+            .trim()
+            .uppercase()
+            .replace(" ", "")
+            .replace("-", "")
+            .replace("_", "")
+        if (normalized.isEmpty()) return null
+        if (normalized == "FFARENA") {
+            return null to APP_REFER_CODE
+        }
+        if (normalized.startsWith("FFARENA")) {
+            val suffix = normalized.removePrefix("FFARENA")
+            val referrerId = suffix.toLongOrNull() ?: return null
+            val referrer = dao.getPlayerById(referrerId) ?: return null
+            return referrer.id to referrer.displayName
+        }
+        return null
     }
 
     suspend fun loginPlayer(identifier: String, password: String): AuthResult =
@@ -340,6 +452,12 @@ class ArenaRepository(private val dao: ArenaDao) {
             if (!AuthSecurity.verifyPassword(player.passwordSalt, password, player.passwordHash)) {
                 return@withContext AuthResult.InvalidCredentials
             }
+            val uidBan = dao.getBannedFfUid(player.ffUid)
+            if (player.isBanned || uidBan != null) {
+                return@withContext AuthResult.AccountBanned(
+                    player.banReason.ifBlank { uidBan?.reason.orEmpty() }
+                )
+            }
             dao.upsertSession(SessionStateEntity(id = 1, role = "PLAYER", activePlayerId = player.id))
             AuthResult.Success
         }
@@ -349,6 +467,12 @@ class ArenaRepository(private val dao: ArenaDao) {
         val demoPlayer = dao.getPlayerByIdentifier("player1")
             ?: dao.getPlayerById(1L)
             ?: return@withContext AuthResult.InvalidCredentials
+        val uidBan = dao.getBannedFfUid(demoPlayer.ffUid)
+        if (demoPlayer.isBanned || uidBan != null) {
+            return@withContext AuthResult.AccountBanned(
+                demoPlayer.banReason.ifBlank { uidBan?.reason.orEmpty() }
+            )
+        }
         dao.upsertSession(SessionStateEntity(id = 1, role = "PLAYER", activePlayerId = demoPlayer.id))
         AuthResult.Success
     }
@@ -457,12 +581,17 @@ class ArenaRepository(private val dao: ArenaDao) {
         roomId: String,
         roomPass: String,
         mapKey: String,
-        prizePoolList: List<PrizePoolTier> = emptyList()
+        prizePoolList: List<PrizePoolTier> = emptyList(),
+        rules: List<String> = emptyList()
     ) = withContext(Dispatchers.IO) {
         ensureSeeded()
         val effectiveTiers = prizePoolList
             .filter { it.rankLabel.isNotBlank() && it.prizeText.isNotBlank() }
             .ifEmpty { defaultPrizePoolTiers(prizePool, perKill) }
+        val effectiveRules = rules
+            .map { it.trim().replace("\n", " ") }
+            .filter { it.isNotEmpty() }
+            .ifEmpty { defaultTournamentRules(mode) }
         dao.insertMatch(
             TournamentMatchEntity(
                 title = title.trim(),
@@ -476,7 +605,8 @@ class ArenaRepository(private val dao: ArenaDao) {
                 roomId = roomId.trim(),
                 roomPass = roomPass.trim(),
                 mapKey = mapKey,
-                prizeBreakdown = serializePrizePoolTiers(effectiveTiers)
+                prizeBreakdown = serializePrizePoolTiers(effectiveTiers),
+                rulesText = serializeTournamentRules(effectiveRules)
             )
         )
     }
@@ -491,12 +621,16 @@ class ArenaRepository(private val dao: ArenaDao) {
         newMaxSlots: Int,
         newRoomId: String,
         newRoomPass: String,
-        newPrizePoolList: List<PrizePoolTier> = match.prizePoolList
+        newPrizePoolList: List<PrizePoolTier> = match.prizePoolList,
+        newRules: List<String> = match.rules
     ) = withContext(Dispatchers.IO) {
         ensureSeeded()
         val effectiveTiers = newPrizePoolList
             .filter { it.rankLabel.isNotBlank() && it.prizeText.isNotBlank() }
             .ifEmpty { defaultPrizePoolTiers(newPrizePool, newPerKill) }
+        val cleanedRules = newRules
+            .map { it.trim().replace("\n", " ") }
+            .filter { it.isNotEmpty() }
         dao.updateMatch(
             TournamentMatchEntity(
                 id = match.id,
@@ -511,7 +645,8 @@ class ArenaRepository(private val dao: ArenaDao) {
                 roomId = newRoomId.trim(),
                 roomPass = newRoomPass.trim(),
                 mapKey = match.mapKey,
-                prizeBreakdown = serializePrizePoolTiers(effectiveTiers)
+                prizeBreakdown = serializePrizePoolTiers(effectiveTiers),
+                rulesText = if (cleanedRules.isEmpty()) RULES_EMPTY_SENTINEL else serializeTournamentRules(cleanedRules)
             )
         )
     }
@@ -534,6 +669,20 @@ class ArenaRepository(private val dao: ArenaDao) {
             matchId = matchId,
             prizePool = newPrizePool.coerceAtLeast(0),
             prizeBreakdown = serializePrizePoolTiers(sanitized)
+        )
+    }
+
+    suspend fun updateTournamentRules(
+        matchId: Int,
+        rules: List<String>
+    ) = withContext(Dispatchers.IO) {
+        ensureSeeded()
+        val cleaned = rules
+            .map { it.trim().replace("\n", " ") }
+            .filter { it.isNotEmpty() }
+        dao.updateTournamentRules(
+            matchId = matchId,
+            rulesText = if (cleaned.isEmpty()) RULES_EMPTY_SENTINEL else serializeTournamentRules(cleaned)
         )
     }
 
@@ -597,13 +746,65 @@ class ArenaRepository(private val dao: ArenaDao) {
         )
     }
 
+    suspend fun banPlayerOrFfUid(
+        playerId: Long?,
+        ffUid: String,
+        playerName: String,
+        reason: String
+    ) = withContext(Dispatchers.IO) {
+        ensureSeeded()
+        val cleanUid = ffUid.trim()
+        val cleanName = playerName.trim()
+        val cleanReason = reason.trim().ifBlank { "Rule violation by Admin" }
+        val now = System.currentTimeMillis()
+        if (playerId != null) {
+            dao.banPlayerAtomic(
+                playerId = playerId,
+                ffUid = cleanUid,
+                playerName = cleanName,
+                reason = cleanReason,
+                now = now
+            )
+        } else if (cleanUid.isNotEmpty()) {
+            dao.banFfUidAtomic(
+                ffUid = cleanUid,
+                playerName = cleanName,
+                reason = cleanReason,
+                now = now
+            )
+        }
+    }
+
+    suspend fun unbanPlayerOrFfUid(
+        playerId: Long?,
+        ffUid: String
+    ) = withContext(Dispatchers.IO) {
+        ensureSeeded()
+        dao.unbanPlayerAtomic(playerId = playerId, ffUid = ffUid.trim())
+    }
+
     private fun PlayerAccountEntity.toDomain() = PlayerAccount(
         id = id,
         displayName = displayName,
         identifier = identifier,
         ffUid = ffUid,
         balance = balance,
-        createdAtMillis = createdAtMillis
+        createdAtMillis = createdAtMillis,
+        referralCode = formatPlayerReferCode(id),
+        referredByPlayerId = referredByPlayerId,
+        referredByName = referredByName,
+        referredByCode = referredByCode,
+        referralBonusAmount = referralBonusAmount,
+        isBanned = isBanned,
+        banReason = banReason,
+        bannedAtMillis = bannedAtMillis
+    )
+
+    private fun BannedFfUidEntity.toDomain() = BannedFfUid(
+        ffUid = ffUid,
+        playerName = playerName,
+        reason = reason,
+        bannedAtMillis = bannedAtMillis
     )
 
     private fun ArenaConfigEntity.toDomain() = ArenaConfig(
@@ -636,7 +837,8 @@ class ArenaRepository(private val dao: ArenaDao) {
         roomId = roomId,
         roomPass = roomPass,
         mapKey = mapKey,
-        prizePoolList = parsePrizePoolTiers(prizeBreakdown, prizePool, perKill)
+        prizePoolList = parsePrizePoolTiers(prizeBreakdown, prizePool, perKill),
+        rules = parseTournamentRules(rulesText, mode)
     )
 
     private fun WalletTransactionEntity.toDomain() = WalletTransaction(
@@ -688,6 +890,10 @@ class ArenaRepository(private val dao: ArenaDao) {
     companion object {
         const val MIN_DEPOSIT_RUPEES = 5
         const val MIN_WITHDRAW_RUPEES = 50
+        const val REFERRAL_BONUS_COINS = 5
+        const val APP_REFER_CODE = "FF ARENA"
+
+        fun formatPlayerReferCode(playerId: Long): String = "FFARENA-$playerId"
 
         fun formatPrizeValue(raw: String): String {
             val trimmed = raw.trim().replace("|", " ").replace("\n", " ")
@@ -733,6 +939,58 @@ class ArenaRepository(private val dao: ArenaDao) {
                 list += PrizePoolTier("Per Kill Bonus", "₹$perKill / Kill")
             }
             return list
+        }
+
+        private const val RULES_EMPTY_SENTINEL = "__NONE__"
+
+        fun serializeTournamentRules(rules: List<String>): String =
+            rules
+                .map { it.trim().replace("\n", " ") }
+                .filter { it.isNotEmpty() }
+                .joinToString("\n")
+
+        fun parseTournamentRules(raw: String, mode: String = "SOLO"): List<String> {
+            if (raw == RULES_EMPTY_SENTINEL) return emptyList()
+            val parsed = raw.lines()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            return if (parsed.isNotEmpty()) parsed else defaultTournamentRules(mode)
+        }
+
+        fun defaultTournamentRules(mode: String = "SOLO"): List<String> {
+            val rules = mutableListOf(
+                "Join using only the Free Fire UID/IGN you entered during registration.",
+                "No hacks, scripts, mods, or third-party tools — violators are banned without refund.",
+                "Room ID & Password are revealed inside My Matches before match start.",
+                "Enter the custom room at least 5 minutes early; late entries will not be refunded."
+            )
+            when (mode.uppercase()) {
+                "SOLO" -> rules += "No teaming with other players in Solo matches."
+                "DUO" -> rules += "Both Duo teammates must join the same slot before start."
+                "SQUAD" -> rules += "No grenade/emulator abuse unless allowed; full squad must enter on time."
+            }
+            return rules
+        }
+
+        fun filterPlayersByFfIdOrName(
+            players: List<PlayerAccount>,
+            query: String
+        ): List<PlayerAccount> {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) return players
+            val lower = trimmed.lowercase()
+            return players
+                .filter { player ->
+                    player.ffUid.contains(lower, ignoreCase = true) ||
+                        player.displayName.contains(lower, ignoreCase = true) ||
+                        player.identifier.contains(lower, ignoreCase = true)
+                }
+                .sortedWith(
+                    compareByDescending<PlayerAccount> { it.ffUid.equals(trimmed, ignoreCase = true) }
+                        .thenByDescending { it.ffUid.startsWith(trimmed, ignoreCase = true) }
+                        .thenByDescending { it.displayName.startsWith(trimmed, ignoreCase = true) }
+                        .thenBy { it.displayName.lowercase() }
+                )
         }
 
         fun defaultMatches(): List<TournamentMatchEntity> = listOf(

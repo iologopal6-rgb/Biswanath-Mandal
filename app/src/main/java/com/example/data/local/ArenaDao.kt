@@ -13,7 +13,8 @@ enum class JoinOutcome {
     NOT_FOUND,
     ALREADY_JOINED,
     SLOT_FULL,
-    INSUFFICIENT_BALANCE
+    INSUFFICIENT_BALANCE,
+    PLAYER_BANNED
 }
 
 enum class WithdrawOutcome {
@@ -65,6 +66,65 @@ interface ArenaDao {
     @Query("UPDATE player_accounts SET balance = balance - :amount WHERE id = :playerId AND balance >= :amount")
     suspend fun deductPlayerBalanceIfEnough(playerId: Long, amount: Int): Int
 
+    @Query("SELECT * FROM player_accounts WHERE referredByPlayerId = :referrerId ORDER BY createdAtMillis DESC")
+    fun observeReferredPlayers(referrerId: Long): Flow<List<PlayerAccountEntity>>
+
+    @Query(
+        "UPDATE player_accounts SET referredByPlayerId = :referrerId, referredByName = :referrerName, " +
+            "referredByCode = :referCodeUsed, referralBonusAmount = :bonusAmount WHERE id = :playerId"
+    )
+    suspend fun updatePlayerReferralInfo(
+        playerId: Long,
+        referrerId: Long?,
+        referrerName: String,
+        referCodeUsed: String,
+        bonusAmount: Int
+    )
+
+    @Query(
+        "UPDATE player_accounts SET isBanned = :isBanned, banReason = :banReason, " +
+            "bannedAtMillis = :bannedAtMillis WHERE id = :playerId"
+    )
+    suspend fun updatePlayerBanStatus(
+        playerId: Long,
+        isBanned: Boolean,
+        banReason: String,
+        bannedAtMillis: Long?
+    )
+
+    @Query(
+        "UPDATE player_accounts SET isBanned = :isBanned, banReason = :banReason, " +
+            "bannedAtMillis = :bannedAtMillis WHERE LOWER(ffUid) = LOWER(:ffUid)"
+    )
+    suspend fun updatePlayersBanStatusByFfUid(
+        ffUid: String,
+        isBanned: Boolean,
+        banReason: String,
+        bannedAtMillis: Long?
+    )
+
+    @Query("SELECT * FROM banned_ff_uids ORDER BY bannedAtMillis DESC")
+    fun observeBannedFfUids(): Flow<List<BannedFfUidEntity>>
+
+    @Query("SELECT * FROM banned_ff_uids WHERE LOWER(ffUid) = LOWER(:ffUid) LIMIT 1")
+    suspend fun getBannedFfUid(ffUid: String): BannedFfUidEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBannedFfUid(entity: BannedFfUidEntity)
+
+    @Query("DELETE FROM banned_ff_uids WHERE LOWER(ffUid) = LOWER(:ffUid)")
+    suspend fun deleteBannedFfUid(ffUid: String)
+
+    @Query("UPDATE session_state SET role = 'NONE', activePlayerId = NULL WHERE id = 1 AND role = 'PLAYER' AND activePlayerId = :playerId")
+    suspend fun clearSessionIfPlayer(playerId: Long)
+
+    @Query(
+        "UPDATE session_state SET role = 'NONE', activePlayerId = NULL " +
+            "WHERE id = 1 AND role = 'PLAYER' AND activePlayerId IN " +
+            "(SELECT id FROM player_accounts WHERE LOWER(ffUid) = LOWER(:ffUid))"
+    )
+    suspend fun clearSessionIfFfUid(ffUid: String)
+
     // Arena Config (Payment Receive + Customer Care)
     @Query("SELECT * FROM arena_config WHERE id = 1 LIMIT 1")
     fun observeConfig(): Flow<ArenaConfigEntity?>
@@ -96,6 +156,9 @@ interface ArenaDao {
 
     @Query("UPDATE tournament_matches SET prizePool = :prizePool, prizeBreakdown = :prizeBreakdown WHERE id = :matchId")
     suspend fun updateTournamentPrizePool(matchId: Int, prizePool: Int, prizeBreakdown: String)
+
+    @Query("UPDATE tournament_matches SET rulesText = :rulesText WHERE id = :matchId")
+    suspend fun updateTournamentRules(matchId: Int, rulesText: String)
 
     @Query("DELETE FROM tournament_matches WHERE id = :matchId")
     suspend fun deleteMatchById(matchId: Int)
@@ -188,6 +251,9 @@ interface ArenaDao {
         if (match.joinedSlots >= match.maxSlots) return JoinOutcome.SLOT_FULL
 
         val player = getPlayerById(playerId) ?: return JoinOutcome.INSUFFICIENT_BALANCE
+        if (player.isBanned || getBannedFfUid(player.ffUid) != null || getBannedFfUid(uid) != null) {
+            return JoinOutcome.PLAYER_BANNED
+        }
         if (player.balance < match.entryFee) return JoinOutcome.INSUFFICIENT_BALANCE
 
         val deducted = deductPlayerBalanceIfEnough(playerId, match.entryFee)
@@ -311,6 +377,141 @@ interface ArenaDao {
                     )
                 )
             }
+        }
+    }
+
+    @Transaction
+    suspend fun applyReferralBonusAtomic(
+        newPlayerId: Long,
+        referrerId: Long?,
+        referrerName: String,
+        referCodeUsed: String,
+        bonusAmount: Int,
+        newPlayerTxTitle: String,
+        newPlayerTxSubtitle: String,
+        referrerTxTitle: String,
+        referrerTxSubtitle: String
+    ): Boolean {
+        val newPlayer = getPlayerById(newPlayerId) ?: return false
+        if (newPlayer.referredByCode.isNotBlank()) return false
+        if (referrerId != null && referrerId == newPlayerId) return false
+
+        updatePlayerReferralInfo(
+            playerId = newPlayerId,
+            referrerId = referrerId,
+            referrerName = referrerName,
+            referCodeUsed = referCodeUsed,
+            bonusAmount = bonusAmount
+        )
+        addPlayerBalance(newPlayerId, bonusAmount)
+        insertTransaction(
+            WalletTransactionEntity(
+                playerId = newPlayerId,
+                title = newPlayerTxTitle,
+                subtitle = newPlayerTxSubtitle,
+                amount = bonusAmount,
+                type = "DEPOSIT"
+            )
+        )
+
+        if (referrerId != null && getPlayerById(referrerId) != null) {
+            addPlayerBalance(referrerId, bonusAmount)
+            insertTransaction(
+                WalletTransactionEntity(
+                    playerId = referrerId,
+                    title = referrerTxTitle,
+                    subtitle = referrerTxSubtitle,
+                    amount = bonusAmount,
+                    type = "DEPOSIT"
+                )
+            )
+        }
+        return true
+    }
+
+    @Transaction
+    suspend fun banPlayerAtomic(
+        playerId: Long,
+        ffUid: String,
+        playerName: String,
+        reason: String,
+        now: Long
+    ) {
+        updatePlayerBanStatus(
+            playerId = playerId,
+            isBanned = true,
+            banReason = reason,
+            bannedAtMillis = now
+        )
+        val cleanUid = ffUid.trim()
+        if (cleanUid.isNotEmpty()) {
+            updatePlayersBanStatusByFfUid(
+                ffUid = cleanUid,
+                isBanned = true,
+                banReason = reason,
+                bannedAtMillis = now
+            )
+            upsertBannedFfUid(
+                BannedFfUidEntity(
+                    ffUid = cleanUid,
+                    playerName = playerName,
+                    reason = reason,
+                    bannedAtMillis = now
+                )
+            )
+            clearSessionIfFfUid(cleanUid)
+        }
+        clearSessionIfPlayer(playerId)
+    }
+
+    @Transaction
+    suspend fun banFfUidAtomic(
+        ffUid: String,
+        playerName: String,
+        reason: String,
+        now: Long
+    ) {
+        val cleanUid = ffUid.trim()
+        if (cleanUid.isEmpty()) return
+        upsertBannedFfUid(
+            BannedFfUidEntity(
+                ffUid = cleanUid,
+                playerName = playerName,
+                reason = reason,
+                bannedAtMillis = now
+            )
+        )
+        updatePlayersBanStatusByFfUid(
+            ffUid = cleanUid,
+            isBanned = true,
+            banReason = reason,
+            bannedAtMillis = now
+        )
+        clearSessionIfFfUid(cleanUid)
+    }
+
+    @Transaction
+    suspend fun unbanPlayerAtomic(
+        playerId: Long?,
+        ffUid: String
+    ) {
+        if (playerId != null) {
+            updatePlayerBanStatus(
+                playerId = playerId,
+                isBanned = false,
+                banReason = "",
+                bannedAtMillis = null
+            )
+        }
+        val cleanUid = ffUid.trim()
+        if (cleanUid.isNotEmpty()) {
+            deleteBannedFfUid(cleanUid)
+            updatePlayersBanStatusByFfUid(
+                ffUid = cleanUid,
+                isBanned = false,
+                banReason = "",
+                bannedAtMillis = null
+            )
         }
     }
 

@@ -191,9 +191,12 @@ fun ArenaApp(viewModel: ArenaViewModel) {
                 onCreateTournament = viewModel::onAdminCreateTournament,
                 onUpdateTournament = viewModel::onAdminUpdateTournament,
                 onUpdatePrizePoolList = viewModel::onAdminUpdatePrizePoolList,
+                onUpdateTournamentRules = viewModel::onAdminUpdateTournamentRules,
                 onDeleteTournament = viewModel::onAdminDeleteTournament,
                 onUpdateConfig = viewModel::onAdminUpdateConfig,
                 onAddCoinsToPlayer = viewModel::onAdminAddCoinsToPlayer,
+                onBanPlayer = viewModel::onAdminBanPlayer,
+                onUnbanPlayer = viewModel::onAdminUnbanPlayer,
                 onProcessPaymentRequest = viewModel::onAdminProcessPaymentRequest,
                 onReplyTicket = viewModel::onAdminReplyTicket,
                 onCopyFeedback = onCopyFeedback,
@@ -355,6 +358,8 @@ fun ArenaApp(viewModel: ArenaViewModel) {
                             }
                             composable(ArenaRoute.WALLET.route) {
                                 WalletScreen(
+                                    player = state.player,
+                                    referredPlayers = state.referredPlayers,
                                     balance = state.player.balance,
                                     config = state.config,
                                     totalDeposited = state.totalDeposited,
@@ -372,6 +377,7 @@ fun ArenaApp(viewModel: ArenaViewModel) {
                                     onUpiIdChanged = viewModel::onUpiIdChanged,
                                     onWithdrawAmountChanged = viewModel::onWithdrawAmountChanged,
                                     onWithdrawMoneyClicked = viewModel::onWithdrawMoneyClicked,
+                                    onClaimReferCode = viewModel::onClaimReferralCode,
                                     onCopyFeedback = onCopyFeedback
                                 )
                             }

@@ -32,6 +32,11 @@ object AuthSecurity {
         return verifyPassword(ADMIN_SALT, passwordInput, ADMIN_HASH_HEX)
     }
 
+    fun generateFourDigitOtp(): String {
+        val code = 1000 + random.nextInt(9000)
+        return code.toString()
+    }
+
     private fun ByteArray.toHexString(): String =
         joinToString(separator = "") { byte -> "%02x".format(byte) }
 }

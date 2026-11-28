@@ -12,6 +12,7 @@ data class PlayerAccountEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val displayName: String,
     val identifier: String,
+    val mobileNumber: String = "",
     val ffUid: String,
     val passwordSalt: String,
     val passwordHash: String,
@@ -24,6 +25,15 @@ data class PlayerAccountEntity(
     val isBanned: Boolean = false,
     val banReason: String = "",
     val bannedAtMillis: Long? = null
+)
+
+@Entity(tableName = "password_reset_otps")
+data class PasswordResetOtpEntity(
+    @PrimaryKey val playerId: Long,
+    val mobileNumber: String,
+    val otpCode: String,
+    val expiresAtMillis: Long,
+    val createdAtMillis: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "banned_ff_uids")

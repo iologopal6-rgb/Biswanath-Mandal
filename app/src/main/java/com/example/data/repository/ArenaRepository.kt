@@ -6,7 +6,9 @@ import com.example.data.local.BannedFfUidEntity
 import com.example.data.local.CoinPaymentRequestEntity
 import com.example.data.local.DepositOutcome
 import com.example.data.local.JoinOutcome
+import com.example.data.local.PasswordResetOtpEntity
 import com.example.data.local.PlayerAccountEntity
+import com.example.data.local.ResetPasswordOutcome
 import com.example.data.local.SessionStateEntity
 import com.example.data.local.SupportTicketEntity
 import com.example.data.local.TournamentMatchEntity
@@ -39,6 +41,7 @@ data class PlayerAccount(
     val id: Long,
     val displayName: String,
     val identifier: String,
+    val mobileNumber: String = "",
     val ffUid: String,
     val balance: Int,
     val createdAtMillis: Long,
@@ -174,6 +177,28 @@ sealed interface AuthResult {
     data object AccountAlreadyExists : AuthResult
     data object InvalidReferralCode : AuthResult
     data class AccountBanned(val reason: String = "") : AuthResult
+}
+
+sealed interface OtpSendResult {
+    data class Sent(
+        val playerId: Long,
+        val playerName: String,
+        val maskedMobile: String,
+        val otpCode: String,
+        val expiresAtMillis: Long
+    ) : OtpSendResult
+
+    data object InvalidMobile : OtpSendResult
+    data object AccountNotFound : OtpSendResult
+    data class AccountBanned(val reason: String = "") : OtpSendResult
+}
+
+sealed interface OtpVerifyResult {
+    data class Verified(val playerId: Long, val playerName: String) : OtpVerifyResult
+    data object InvalidOtp : OtpVerifyResult
+    data object ExpiredOtp : OtpVerifyResult
+    data object AccountNotFound : OtpVerifyResult
+    data class AccountBanned(val reason: String = "") : OtpVerifyResult
 }
 
 enum class ReferralClaimOutcome {
@@ -345,16 +370,23 @@ class ArenaRepository(private val dao: ArenaDao) {
         identifier: String,
         ffUid: String,
         password: String,
-        referCode: String = ""
+        referCode: String = "",
+        mobileNumber: String = ""
     ): AuthResult = withContext(Dispatchers.IO) {
         ensureSeeded()
         val cleanId = identifier.trim()
         val cleanFfUid = ffUid.trim()
+        val rawMobile = mobileNumber.trim().ifBlank {
+            if (normalizePhoneDigits(cleanId).length >= 10) cleanId else ""
+        }
         val uidBan = dao.getBannedFfUid(cleanFfUid)
         if (uidBan != null) {
             return@withContext AuthResult.AccountBanned(uidBan.reason)
         }
         if (dao.getPlayerByIdentifier(cleanId) != null) {
+            return@withContext AuthResult.AccountAlreadyExists
+        }
+        if (rawMobile.isNotBlank() && findPlayerByMobile(rawMobile) != null) {
             return@withContext AuthResult.AccountAlreadyExists
         }
         val cleanReferCode = referCode.trim()
@@ -370,6 +402,7 @@ class ArenaRepository(private val dao: ArenaDao) {
             PlayerAccountEntity(
                 displayName = cleanName,
                 identifier = cleanId,
+                mobileNumber = rawMobile,
                 ffUid = ffUid.trim(),
                 passwordSalt = salt,
                 passwordHash = hash,
@@ -447,7 +480,9 @@ class ArenaRepository(private val dao: ArenaDao) {
     suspend fun loginPlayer(identifier: String, password: String): AuthResult =
         withContext(Dispatchers.IO) {
             ensureSeeded()
-            val player = dao.getPlayerByIdentifier(identifier.trim())
+            val cleanInput = identifier.trim()
+            val player = dao.getPlayerByIdentifier(cleanInput)
+                ?: findPlayerByMobile(cleanInput)
                 ?: return@withContext AuthResult.InvalidCredentials
             if (!AuthSecurity.verifyPassword(player.passwordSalt, password, player.passwordHash)) {
                 return@withContext AuthResult.InvalidCredentials
@@ -462,19 +497,96 @@ class ArenaRepository(private val dao: ArenaDao) {
             AuthResult.Success
         }
 
-    suspend fun loginDemoPlayer(): AuthResult = withContext(Dispatchers.IO) {
+    suspend fun sendPasswordResetOtp(
+        mobileInput: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): OtpSendResult = withContext(Dispatchers.IO) {
         ensureSeeded()
-        val demoPlayer = dao.getPlayerByIdentifier("player1")
-            ?: dao.getPlayerById(1L)
-            ?: return@withContext AuthResult.InvalidCredentials
-        val uidBan = dao.getBannedFfUid(demoPlayer.ffUid)
-        if (demoPlayer.isBanned || uidBan != null) {
-            return@withContext AuthResult.AccountBanned(
-                demoPlayer.banReason.ifBlank { uidBan?.reason.orEmpty() }
+        val digits = normalizePhoneDigits(mobileInput)
+        if (digits.length < 10) {
+            return@withContext OtpSendResult.InvalidMobile
+        }
+        val player = findPlayerByMobile(mobileInput) ?: return@withContext OtpSendResult.AccountNotFound
+        val uidBan = dao.getBannedFfUid(player.ffUid)
+        if (player.isBanned || uidBan != null) {
+            return@withContext OtpSendResult.AccountBanned(
+                player.banReason.ifBlank { uidBan?.reason.orEmpty() }
             )
         }
-        dao.upsertSession(SessionStateEntity(id = 1, role = "PLAYER", activePlayerId = demoPlayer.id))
-        AuthResult.Success
+        val otpCode = AuthSecurity.generateFourDigitOtp()
+        val expiresAt = nowMillis + OTP_VALIDITY_MILLIS
+        val storedMobile = player.mobileNumber.ifBlank { mobileInput.trim() }
+        dao.upsertPasswordResetOtp(
+            PasswordResetOtpEntity(
+                playerId = player.id,
+                mobileNumber = storedMobile,
+                otpCode = otpCode,
+                expiresAtMillis = expiresAt,
+                createdAtMillis = nowMillis
+            )
+        )
+        OtpSendResult.Sent(
+            playerId = player.id,
+            playerName = player.displayName,
+            maskedMobile = maskMobileNumber(storedMobile),
+            otpCode = otpCode,
+            expiresAtMillis = expiresAt
+        )
+    }
+
+    suspend fun verifyPasswordResetOtp(
+        playerId: Long,
+        otpInput: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): OtpVerifyResult = withContext(Dispatchers.IO) {
+        ensureSeeded()
+        val cleanOtp = otpInput.trim()
+        if (cleanOtp.length != 4 || !cleanOtp.all { it.isDigit() }) {
+            return@withContext OtpVerifyResult.InvalidOtp
+        }
+        val player = dao.getPlayerById(playerId) ?: return@withContext OtpVerifyResult.AccountNotFound
+        val uidBan = dao.getBannedFfUid(player.ffUid)
+        if (player.isBanned || uidBan != null) {
+            return@withContext OtpVerifyResult.AccountBanned(
+                player.banReason.ifBlank { uidBan?.reason.orEmpty() }
+            )
+        }
+        val storedOtp = dao.getPasswordResetOtp(playerId) ?: return@withContext OtpVerifyResult.InvalidOtp
+        if (nowMillis > storedOtp.expiresAtMillis) {
+            dao.deletePasswordResetOtp(playerId)
+            return@withContext OtpVerifyResult.ExpiredOtp
+        }
+        if (storedOtp.otpCode != cleanOtp) {
+            return@withContext OtpVerifyResult.InvalidOtp
+        }
+        OtpVerifyResult.Verified(playerId = player.id, playerName = player.displayName)
+    }
+
+    suspend fun resetPasswordWithOtp(
+        playerId: Long,
+        otpInput: String,
+        newPassword: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): ResetPasswordOutcome = withContext(Dispatchers.IO) {
+        ensureSeeded()
+        val salt = AuthSecurity.generateSaltHex()
+        val hash = AuthSecurity.hashPassword(salt, newPassword)
+        dao.resetPasswordWithOtpAtomic(
+            playerId = playerId,
+            otpCode = otpInput.trim(),
+            newSalt = salt,
+            newHash = hash,
+            nowMillis = nowMillis
+        )
+    }
+
+    private suspend fun findPlayerByMobile(mobileInput: String): PlayerAccountEntity? {
+        val targetDigits = normalizePhoneDigits(mobileInput)
+        if (targetDigits.length < 10) return null
+        return dao.getAllPlayersOnce().firstOrNull { candidate ->
+            phoneDigitsMatch(candidate.mobileNumber, targetDigits) ||
+                phoneDigitsMatch(candidate.identifier, targetDigits)
+        }
     }
 
     suspend fun loginAdmin(password: String): AuthResult = withContext(Dispatchers.IO) {
@@ -787,6 +899,7 @@ class ArenaRepository(private val dao: ArenaDao) {
         id = id,
         displayName = displayName,
         identifier = identifier,
+        mobileNumber = mobileNumber,
         ffUid = ffUid,
         balance = balance,
         createdAtMillis = createdAtMillis,
@@ -892,6 +1005,23 @@ class ArenaRepository(private val dao: ArenaDao) {
         const val MIN_WITHDRAW_RUPEES = 50
         const val REFERRAL_BONUS_COINS = 5
         const val APP_REFER_CODE = "FF ARENA"
+        const val OTP_VALIDITY_MILLIS = 5 * 60 * 1000L
+
+        fun normalizePhoneDigits(raw: String): String =
+            raw.filter { it.isDigit() }
+
+        fun phoneDigitsMatch(candidateRaw: String, targetDigits: String): Boolean {
+            val candidateDigits = normalizePhoneDigits(candidateRaw)
+            if (candidateDigits.length < 10 || targetDigits.length < 10) return false
+            return candidateDigits == targetDigits ||
+                candidateDigits.takeLast(10) == targetDigits.takeLast(10)
+        }
+
+        fun maskMobileNumber(raw: String): String {
+            val digits = normalizePhoneDigits(raw)
+            if (digits.length < 4) return raw.trim()
+            return "******${digits.takeLast(4)}"
+        }
 
         fun formatPlayerReferCode(playerId: Long): String = "FFARENA-$playerId"
 
@@ -983,7 +1113,8 @@ class ArenaRepository(private val dao: ArenaDao) {
                 .filter { player ->
                     player.ffUid.contains(lower, ignoreCase = true) ||
                         player.displayName.contains(lower, ignoreCase = true) ||
-                        player.identifier.contains(lower, ignoreCase = true)
+                        player.identifier.contains(lower, ignoreCase = true) ||
+                        player.mobileNumber.contains(lower, ignoreCase = true)
                 }
                 .sortedWith(
                     compareByDescending<PlayerAccount> { it.ffUid.equals(trimmed, ignoreCase = true) }

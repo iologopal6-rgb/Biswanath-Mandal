@@ -7,7 +7,9 @@ import com.example.data.local.CoinPaymentRequestEntity
 import com.example.data.local.DepositOutcome
 import com.example.data.local.JoinOutcome
 import com.example.data.local.MatchRegistrationEntity
+import com.example.data.local.PasswordResetOtpEntity
 import com.example.data.local.PlayerAccountEntity
+import com.example.data.local.ResetPasswordOutcome
 import com.example.data.local.SessionStateEntity
 import com.example.data.local.SupportTicketEntity
 import com.example.data.local.TournamentMatchEntity
@@ -17,6 +19,8 @@ import com.example.data.qr.QrCodeEncoder
 import com.example.data.repository.ArenaConfig
 import com.example.data.repository.ArenaRepository
 import com.example.data.repository.AuthResult
+import com.example.data.repository.OtpSendResult
+import com.example.data.repository.OtpVerifyResult
 import com.example.data.repository.PaymentRequestStatus
 import com.example.data.repository.PaymentRequestType
 import com.example.data.repository.PrizePoolTier
@@ -46,6 +50,7 @@ private class FakeArenaDao : ArenaDao {
     private val requestsFlow = MutableStateFlow<List<CoinPaymentRequestEntity>>(emptyList())
     private val ticketsFlow = MutableStateFlow<List<SupportTicketEntity>>(emptyList())
     private val bannedFfUidsFlow = MutableStateFlow<List<BannedFfUidEntity>>(emptyList())
+    private val otpsMap = mutableMapOf<Long, PasswordResetOtpEntity>()
 
     private var playerSeq = 1L
     private var matchSeq = 10
@@ -71,6 +76,26 @@ private class FakeArenaDao : ArenaDao {
 
     override suspend fun getPlayerByIdentifier(identifier: String): PlayerAccountEntity? =
         playersFlow.value.firstOrNull { it.identifier.equals(identifier, ignoreCase = true) }
+
+    override suspend fun getAllPlayersOnce(): List<PlayerAccountEntity> =
+        playersFlow.value.sortedByDescending { it.createdAtMillis }
+
+    override suspend fun updatePlayerPassword(playerId: Long, passwordSalt: String, passwordHash: String) {
+        playersFlow.value = playersFlow.value.map { p ->
+            if (p.id == playerId) p.copy(passwordSalt = passwordSalt, passwordHash = passwordHash) else p
+        }
+    }
+
+    override suspend fun upsertPasswordResetOtp(otp: PasswordResetOtpEntity) {
+        otpsMap[otp.playerId] = otp
+    }
+
+    override suspend fun getPasswordResetOtp(playerId: Long): PasswordResetOtpEntity? =
+        otpsMap[playerId]
+
+    override suspend fun deletePasswordResetOtp(playerId: Long) {
+        otpsMap.remove(playerId)
+    }
 
     override suspend fun getPlayerCount(): Int = playersFlow.value.size
 
@@ -370,7 +395,7 @@ class ArenaRepositoryTest {
     fun `join match deducts player fee and records registration per player`() = runBlocking {
         val repo = ArenaRepository(FakeArenaDao())
         repo.ensureSeeded()
-        repo.loginDemoPlayer()
+        repo.loginPlayer("player1", "demo123")
 
         val player = repo.session.first().activePlayer
         assertNotNull(player)
@@ -379,7 +404,7 @@ class ArenaRepositoryTest {
 
         assertEquals(AuthResult.Success, repo.loginAdmin("Biswanath@123"))
         repo.addCoinsToPlayerAccount(playerId, 100, "Test match coins")
-        assertEquals(AuthResult.Success, repo.loginDemoPlayer())
+        assertEquals(AuthResult.Success, repo.loginPlayer("player1", "demo123"))
         assertEquals(100, repo.session.first().activePlayer!!.balance)
 
         val matches = repo.observeMatchesForPlayer(playerId).first()
@@ -415,7 +440,7 @@ class ArenaRepositoryTest {
     fun `admin schedules tournament updates receive config adds coins and processes requests`() = runBlocking {
         val repo = ArenaRepository(FakeArenaDao())
         repo.ensureSeeded()
-        repo.loginDemoPlayer()
+        repo.loginPlayer("player1", "demo123")
         val demoPlayer = repo.session.first().activePlayer!!
 
         assertEquals(0, demoPlayer.balance)
@@ -510,7 +535,7 @@ class ArenaRepositoryTest {
         )
 
         // Login back as demo player and submit withdraw of ₹50 (350 -> 300)
-        assertEquals(AuthResult.Success, repo.loginDemoPlayer())
+        assertEquals(AuthResult.Success, repo.loginPlayer("player1", "demo123"))
         assertEquals(350, repo.session.first().activePlayer!!.balance)
         assertEquals(
             WithdrawOutcome.SUCCESS,
@@ -531,7 +556,7 @@ class ArenaRepositoryTest {
         )
 
         // Login back as demo player: 300 + 50 (refund) = 350
-        assertEquals(AuthResult.Success, repo.loginDemoPlayer())
+        assertEquals(AuthResult.Success, repo.loginPlayer("player1", "demo123"))
         assertEquals(350, repo.session.first().activePlayer!!.balance)
     }
 
@@ -539,7 +564,7 @@ class ArenaRepositoryTest {
     fun `customer care ticket submission and admin reply work`() = runBlocking {
         val repo = ArenaRepository(FakeArenaDao())
         repo.ensureSeeded()
-        repo.loginDemoPlayer()
+        repo.loginPlayer("player1", "demo123")
         val demoPlayer = repo.session.first().activePlayer!!
 
         repo.submitSupportTicket(
@@ -569,7 +594,7 @@ class ArenaRepositoryTest {
     fun `minimum deposit 5 rupees succeeds and qr encoder builds valid finder patterns`() = runBlocking {
         val repo = ArenaRepository(FakeArenaDao())
         repo.ensureSeeded()
-        repo.loginDemoPlayer()
+        repo.loginPlayer("player1", "demo123")
         val demoPlayer = repo.session.first().activePlayer!!
 
         assertEquals(
@@ -583,7 +608,7 @@ class ArenaRepositoryTest {
         assertEquals(AuthResult.Success, repo.loginAdmin("Biswanath@123"))
         val req = repo.allPaymentRequests.first().first { it.requestType == PaymentRequestType.DEPOSIT }
         repo.processPaymentRequest(req.id, approve = true, adminNote = "Verified ₹5")
-        assertEquals(AuthResult.Success, repo.loginDemoPlayer())
+        assertEquals(AuthResult.Success, repo.loginPlayer("player1", "demo123"))
         assertEquals(5, repo.session.first().activePlayer!!.balance)
 
         val qr = QrCodeEncoder.encode("upi://pay?pa=ffarena.pay@upi&pn=FF%20Arena&cu=INR")
@@ -656,7 +681,7 @@ class ArenaRepositoryTest {
             )
         )
 
-        repo.loginDemoPlayer()
+        repo.loginPlayer("player1", "demo123")
         val demoId = repo.session.first().activePlayer!!.id
         val updatedBermuda = repo.observeMatchesForPlayer(demoId).first().first { it.id == 1 }
         assertEquals(1000, updatedBermuda.prizePool)
@@ -710,7 +735,7 @@ class ArenaRepositoryTest {
             )
         )
 
-        assertEquals(AuthResult.Success, repo.loginDemoPlayer())
+        assertEquals(AuthResult.Success, repo.loginPlayer("player1", "demo123"))
         val playerId = repo.session.first().activePlayer!!.id
         val updated = repo.observeMatchesForPlayer(playerId).first().first { it.id == 1 }
         assertEquals(2, updated.rules.size)
@@ -853,5 +878,80 @@ class ArenaRepositoryTest {
         assertFalse(repo.allPlayers.first().first { it.id == cheater.id }.isBanned)
         assertEquals(AuthResult.Success, repo.loginPlayer("cheater1", "pass123"))
         assertEquals(SessionRole.PLAYER, repo.session.first().role)
+    }
+
+    @Test
+    fun `forgot password sends 4 digit otp verifies it and resets password for mobile login`() = runBlocking {
+        val repo = ArenaRepository(FakeArenaDao())
+        repo.ensureSeeded()
+
+        assertEquals(
+            AuthResult.Success,
+            repo.registerPlayer(
+                displayName = "RohanFF",
+                identifier = "rohan_ff",
+                ffUid = "3344556677",
+                password = "oldpass",
+                mobileNumber = "9876543210"
+            )
+        )
+        val rohan = repo.session.first().activePlayer!!
+        assertEquals("9876543210", rohan.mobileNumber)
+        repo.logout()
+
+        // Invalid or unknown mobile rejected
+        assertEquals(OtpSendResult.InvalidMobile, repo.sendPasswordResetOtp("12345"))
+        assertEquals(OtpSendResult.AccountNotFound, repo.sendPasswordResetOtp("9999988888"))
+
+        // Valid registered mobile sends 4-digit OTP (also matches +91 formatted input)
+        val now = 1_000_000L
+        val sent = repo.sendPasswordResetOtp("+91 9876543210", nowMillis = now)
+        assertTrue(sent is OtpSendResult.Sent)
+        val otpSent = sent as OtpSendResult.Sent
+        assertEquals(rohan.id, otpSent.playerId)
+        assertEquals(4, otpSent.otpCode.length)
+        assertTrue(otpSent.otpCode.all { it.isDigit() })
+        assertEquals("******3210", otpSent.maskedMobile)
+
+        // Wrong OTP rejected
+        val wrongOtp = if (otpSent.otpCode == "0000") "9999" else "0000"
+        assertEquals(
+            OtpVerifyResult.InvalidOtp,
+            repo.verifyPasswordResetOtp(rohan.id, wrongOtp, nowMillis = now + 10_000L)
+        )
+
+        // Expired OTP rejected
+        assertEquals(
+            OtpVerifyResult.ExpiredOtp,
+            repo.verifyPasswordResetOtp(rohan.id, otpSent.otpCode, nowMillis = now + ArenaRepository.OTP_VALIDITY_MILLIS + 1L)
+        )
+
+        // Request fresh OTP, verify, and reset password
+        val freshSent = repo.sendPasswordResetOtp("9876543210", nowMillis = now + 1_000L) as OtpSendResult.Sent
+        assertEquals(
+            OtpVerifyResult.Verified(rohan.id, "RohanFF"),
+            repo.verifyPasswordResetOtp(rohan.id, freshSent.otpCode, nowMillis = now + 2_000L)
+        )
+        assertEquals(
+            ResetPasswordOutcome.SUCCESS,
+            repo.resetPasswordWithOtp(rohan.id, freshSent.otpCode, "newpass123", nowMillis = now + 3_000L)
+        )
+
+        // Old password fails, new password works via both username and mobile number
+        assertEquals(AuthResult.InvalidCredentials, repo.loginPlayer("rohan_ff", "oldpass"))
+        assertEquals(AuthResult.Success, repo.loginPlayer("9876543210", "newpass123"))
+        repo.logout()
+        assertEquals(AuthResult.Success, repo.loginPlayer("rohan_ff", "newpass123"))
+
+        // Re-using same OTP fails
+        assertEquals(
+            ResetPasswordOutcome.INVALID_OTP,
+            repo.resetPasswordWithOtp(rohan.id, freshSent.otpCode, "anotherpass", nowMillis = now + 4_000L)
+        )
+
+        // Banned player blocked from forgot password OTP
+        repo.banPlayerOrFfUid(rohan.id, rohan.ffUid, rohan.displayName, "Cheating")
+        val bannedOtpResult = repo.sendPasswordResetOtp("9876543210")
+        assertTrue(bannedOtpResult is OtpSendResult.AccountBanned)
     }
 }

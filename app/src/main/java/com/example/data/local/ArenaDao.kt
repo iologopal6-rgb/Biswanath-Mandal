@@ -29,6 +29,14 @@ enum class DepositOutcome {
     INVALID_REFERENCE
 }
 
+enum class ResetPasswordOutcome {
+    SUCCESS,
+    INVALID_OTP,
+    OTP_EXPIRED,
+    ACCOUNT_NOT_FOUND,
+    ACCOUNT_BANNED
+}
+
 @Dao
 interface ArenaDao {
 
@@ -53,6 +61,21 @@ interface ArenaDao {
 
     @Query("SELECT * FROM player_accounts WHERE LOWER(identifier) = LOWER(:identifier) LIMIT 1")
     suspend fun getPlayerByIdentifier(identifier: String): PlayerAccountEntity?
+
+    @Query("SELECT * FROM player_accounts ORDER BY createdAtMillis DESC")
+    suspend fun getAllPlayersOnce(): List<PlayerAccountEntity>
+
+    @Query("UPDATE player_accounts SET passwordSalt = :passwordSalt, passwordHash = :passwordHash WHERE id = :playerId")
+    suspend fun updatePlayerPassword(playerId: Long, passwordSalt: String, passwordHash: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPasswordResetOtp(otp: PasswordResetOtpEntity)
+
+    @Query("SELECT * FROM password_reset_otps WHERE playerId = :playerId LIMIT 1")
+    suspend fun getPasswordResetOtp(playerId: Long): PasswordResetOtpEntity?
+
+    @Query("DELETE FROM password_reset_otps WHERE playerId = :playerId")
+    suspend fun deletePasswordResetOtp(playerId: Long)
 
     @Query("SELECT COUNT(*) FROM player_accounts")
     suspend fun getPlayerCount(): Int
@@ -513,6 +536,31 @@ interface ArenaDao {
                 bannedAtMillis = null
             )
         }
+    }
+
+    @Transaction
+    suspend fun resetPasswordWithOtpAtomic(
+        playerId: Long,
+        otpCode: String,
+        newSalt: String,
+        newHash: String,
+        nowMillis: Long
+    ): ResetPasswordOutcome {
+        val player = getPlayerById(playerId) ?: return ResetPasswordOutcome.ACCOUNT_NOT_FOUND
+        if (player.isBanned || getBannedFfUid(player.ffUid) != null) {
+            return ResetPasswordOutcome.ACCOUNT_BANNED
+        }
+        val storedOtp = getPasswordResetOtp(playerId) ?: return ResetPasswordOutcome.INVALID_OTP
+        if (nowMillis > storedOtp.expiresAtMillis) {
+            deletePasswordResetOtp(playerId)
+            return ResetPasswordOutcome.OTP_EXPIRED
+        }
+        if (storedOtp.otpCode != otpCode.trim()) {
+            return ResetPasswordOutcome.INVALID_OTP
+        }
+        updatePlayerPassword(playerId, newSalt, newHash)
+        deletePasswordResetOtp(playerId)
+        return ResetPasswordOutcome.SUCCESS
     }
 
     @Transaction

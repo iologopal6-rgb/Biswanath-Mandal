@@ -1619,8 +1619,16 @@ private fun AdminAppPlayerCard(
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = ArenaOrange
                         )
+                        val accountLabel = if (
+                            player.mobileNumber.isNotBlank() &&
+                            !player.mobileNumber.equals(player.identifier, ignoreCase = true)
+                        ) {
+                            "${player.identifier} • Mob: ${player.mobileNumber}"
+                        } else {
+                            player.identifier
+                        }
                         Text(
-                            text = "${stringResource(R.string.admin_player_account_label, player.identifier)} • $formattedDate",
+                            text = "${stringResource(R.string.admin_player_account_label, accountLabel)} • $formattedDate",
                             style = MaterialTheme.typography.bodySmall,
                             color = ArenaTextMuted
                         )

@@ -8,12 +8,15 @@ import com.example.R
 import com.example.data.local.ArenaDatabase
 import com.example.data.local.DepositOutcome
 import com.example.data.local.JoinOutcome
+import com.example.data.local.ResetPasswordOutcome
 import com.example.data.local.WithdrawOutcome
 import com.example.data.repository.ArenaConfig
 import com.example.data.repository.ArenaRepository
 import com.example.data.repository.AuthResult
 import com.example.data.repository.BannedFfUid
 import com.example.data.repository.JoinedPlayerRecord
+import com.example.data.repository.OtpSendResult
+import com.example.data.repository.OtpVerifyResult
 import com.example.data.repository.PlayerAccount
 import com.example.data.repository.PrizePoolTier
 import com.example.data.repository.ReferralClaimOutcome
@@ -22,6 +25,8 @@ import com.example.data.repository.TournamentMatch
 import com.example.data.repository.TransactionType
 import com.example.ui.state.ArenaEvent
 import com.example.ui.state.ArenaUiStatus
+import com.example.ui.state.ForgotPasswordStep
+import com.example.ui.state.ForgotPasswordUiState
 import com.example.ui.state.MatchModeFilter
 import com.example.ui.state.WalletFormState
 import com.example.ui.state.WalletTransactionFilter
@@ -54,6 +59,9 @@ class ArenaViewModel(
 
     private val _walletForm = MutableStateFlow(WalletFormState())
     val walletForm: StateFlow<WalletFormState> = _walletForm.asStateFlow()
+
+    private val _forgotPasswordState = MutableStateFlow(ForgotPasswordUiState())
+    val forgotPasswordState: StateFlow<ForgotPasswordUiState> = _forgotPasswordState.asStateFlow()
 
     private val _events = MutableSharedFlow<ArenaEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<ArenaEvent> = _events.asSharedFlow()
@@ -194,6 +202,7 @@ class ArenaViewModel(
     fun onPlayerSignUp(
         displayName: String,
         identifier: String,
+        mobileNumber: String,
         ffUid: String,
         password: String,
         referCode: String = ""
@@ -202,8 +211,21 @@ class ArenaViewModel(
             _events.tryEmit(ArenaEvent.ShowMessage(application.getString(R.string.auth_fill_all_fields)))
             return
         }
+        if (ArenaRepository.normalizePhoneDigits(mobileNumber).length < 10) {
+            _events.tryEmit(ArenaEvent.ShowMessage(application.getString(R.string.auth_invalid_mobile)))
+            return
+        }
         viewModelScope.launch {
-            when (val result = repository.registerPlayer(displayName, identifier, ffUid, password, referCode)) {
+            when (
+                val result = repository.registerPlayer(
+                    displayName = displayName,
+                    identifier = identifier,
+                    ffUid = ffUid,
+                    password = password,
+                    referCode = referCode,
+                    mobileNumber = mobileNumber
+                )
+            ) {
                 AuthResult.Success -> Unit
                 is AuthResult.AccountBanned -> {
                     _events.emit(ArenaEvent.ShowMessage(formatBanMessage(result.reason)))
@@ -238,13 +260,170 @@ class ArenaViewModel(
         }
     }
 
-    fun onDemoPlayerLogin() {
+    fun onOpenForgotPassword() {
+        _forgotPasswordState.value = ForgotPasswordUiState(isOpen = true)
+    }
+
+    fun onDismissForgotPassword() {
+        _forgotPasswordState.value = ForgotPasswordUiState(isOpen = false)
+    }
+
+    fun onForgotMobileChanged(input: String) {
+        val filtered = input.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }.take(16)
+        _forgotPasswordState.update { it.copy(mobileInput = filtered, errorMessage = null) }
+    }
+
+    fun onSendForgotPasswordOtp() {
+        val mobile = _forgotPasswordState.value.mobileInput
+        if (ArenaRepository.normalizePhoneDigits(mobile).length < 10) {
+            _forgotPasswordState.update {
+                it.copy(errorMessage = application.getString(R.string.auth_invalid_mobile))
+            }
+            return
+        }
         viewModelScope.launch {
-            when (val result = repository.loginDemoPlayer()) {
-                is AuthResult.AccountBanned -> {
-                    _events.emit(ArenaEvent.ShowMessage(formatBanMessage(result.reason)))
+            when (val result = repository.sendPasswordResetOtp(mobile)) {
+                is OtpSendResult.Sent -> {
+                    _forgotPasswordState.update {
+                        it.copy(
+                            step = ForgotPasswordStep.VERIFY_OTP,
+                            targetPlayerId = result.playerId,
+                            targetPlayerName = result.playerName,
+                            maskedMobile = result.maskedMobile,
+                            generatedOtpPreview = result.otpCode,
+                            otpInput = "",
+                            errorMessage = null
+                        )
+                    }
                 }
-                else -> Unit
+                OtpSendResult.InvalidMobile -> {
+                    _forgotPasswordState.update {
+                        it.copy(errorMessage = application.getString(R.string.auth_invalid_mobile))
+                    }
+                }
+                OtpSendResult.AccountNotFound -> {
+                    _forgotPasswordState.update {
+                        it.copy(errorMessage = application.getString(R.string.forgot_error_account_not_found))
+                    }
+                }
+                is OtpSendResult.AccountBanned -> {
+                    _forgotPasswordState.update {
+                        it.copy(errorMessage = formatBanMessage(result.reason))
+                    }
+                }
+            }
+        }
+    }
+
+    fun onForgotOtpChanged(input: String) {
+        val digitsOnly = input.filter { it.isDigit() }.take(4)
+        _forgotPasswordState.update { it.copy(otpInput = digitsOnly, errorMessage = null) }
+    }
+
+    fun onChangeForgotMobileStep() {
+        _forgotPasswordState.update {
+            it.copy(
+                step = ForgotPasswordStep.ENTER_MOBILE,
+                otpInput = "",
+                generatedOtpPreview = null,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun onVerifyForgotPasswordOtp() {
+        val state = _forgotPasswordState.value
+        val playerId = state.targetPlayerId ?: return
+        if (state.otpInput.length != 4) {
+            _forgotPasswordState.update {
+                it.copy(errorMessage = application.getString(R.string.forgot_error_invalid_otp))
+            }
+            return
+        }
+        viewModelScope.launch {
+            when (val result = repository.verifyPasswordResetOtp(playerId, state.otpInput)) {
+                is OtpVerifyResult.Verified -> {
+                    _forgotPasswordState.update {
+                        it.copy(
+                            step = ForgotPasswordStep.RESET_PASSWORD,
+                            targetPlayerName = result.playerName,
+                            errorMessage = null
+                        )
+                    }
+                }
+                OtpVerifyResult.InvalidOtp -> {
+                    _forgotPasswordState.update {
+                        it.copy(errorMessage = application.getString(R.string.forgot_error_invalid_otp))
+                    }
+                }
+                OtpVerifyResult.ExpiredOtp -> {
+                    _forgotPasswordState.update {
+                        it.copy(errorMessage = application.getString(R.string.forgot_error_expired_otp))
+                    }
+                }
+                OtpVerifyResult.AccountNotFound -> {
+                    _forgotPasswordState.update {
+                        it.copy(errorMessage = application.getString(R.string.forgot_error_account_not_found))
+                    }
+                }
+                is OtpVerifyResult.AccountBanned -> {
+                    _forgotPasswordState.update {
+                        it.copy(errorMessage = formatBanMessage(result.reason))
+                    }
+                }
+            }
+        }
+    }
+
+    fun onResetPasswordWithOtp(newPassword: String, confirmPassword: String) {
+        val state = _forgotPasswordState.value
+        val playerId = state.targetPlayerId ?: return
+        if (newPassword.length < 4) {
+            _forgotPasswordState.update {
+                it.copy(errorMessage = application.getString(R.string.forgot_error_password_short))
+            }
+            return
+        }
+        if (newPassword != confirmPassword) {
+            _forgotPasswordState.update {
+                it.copy(errorMessage = application.getString(R.string.forgot_error_password_mismatch))
+            }
+            return
+        }
+        viewModelScope.launch {
+            when (repository.resetPasswordWithOtp(playerId, state.otpInput, newPassword)) {
+                ResetPasswordOutcome.SUCCESS -> {
+                    _forgotPasswordState.value = ForgotPasswordUiState(isOpen = false)
+                    _events.emit(
+                        ArenaEvent.ShowMessage(application.getString(R.string.forgot_password_success))
+                    )
+                }
+                ResetPasswordOutcome.INVALID_OTP -> {
+                    _forgotPasswordState.update {
+                        it.copy(
+                            step = ForgotPasswordStep.VERIFY_OTP,
+                            errorMessage = application.getString(R.string.forgot_error_invalid_otp)
+                        )
+                    }
+                }
+                ResetPasswordOutcome.OTP_EXPIRED -> {
+                    _forgotPasswordState.update {
+                        it.copy(
+                            step = ForgotPasswordStep.VERIFY_OTP,
+                            errorMessage = application.getString(R.string.forgot_error_expired_otp)
+                        )
+                    }
+                }
+                ResetPasswordOutcome.ACCOUNT_NOT_FOUND -> {
+                    _forgotPasswordState.update {
+                        it.copy(errorMessage = application.getString(R.string.forgot_error_account_not_found))
+                    }
+                }
+                ResetPasswordOutcome.ACCOUNT_BANNED -> {
+                    _forgotPasswordState.update {
+                        it.copy(errorMessage = application.getString(R.string.auth_account_banned_default))
+                    }
+                }
             }
         }
     }

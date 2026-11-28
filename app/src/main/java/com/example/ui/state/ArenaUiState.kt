@@ -67,6 +67,24 @@ data class WalletFormState(
     val withdrawAmountText: String = ""
 )
 
+enum class ForgotPasswordStep {
+    ENTER_MOBILE,
+    VERIFY_OTP,
+    RESET_PASSWORD
+}
+
+data class ForgotPasswordUiState(
+    val isOpen: Boolean = false,
+    val step: ForgotPasswordStep = ForgotPasswordStep.ENTER_MOBILE,
+    val mobileInput: String = "",
+    val maskedMobile: String = "",
+    val targetPlayerId: Long? = null,
+    val targetPlayerName: String = "",
+    val generatedOtpPreview: String? = null,
+    val otpInput: String = "",
+    val errorMessage: String? = null
+)
+
 sealed interface ArenaEvent {
     data class ShowMessage(val message: String, val navigateToWalletAction: Boolean = false) : ArenaEvent
 }

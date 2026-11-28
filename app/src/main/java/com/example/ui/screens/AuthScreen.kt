@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.repository.ArenaConfig
 import com.example.ui.components.arenaTextFieldColors
+import com.example.ui.state.ForgotPasswordUiState
 import com.example.ui.theme.ArenaBorder
 import com.example.ui.theme.ArenaCard
 import com.example.ui.theme.ArenaEmerald
@@ -89,9 +90,17 @@ private enum class AuthTab {
 @Composable
 fun AuthScreen(
     config: ArenaConfig,
+    forgotPasswordState: ForgotPasswordUiState,
     onPlayerLogin: (identifier: String, password: String) -> Unit,
-    onPlayerSignUp: (name: String, identifier: String, ffUid: String, password: String, referCode: String) -> Unit,
-    onDemoPlayerLogin: () -> Unit,
+    onPlayerSignUp: (name: String, identifier: String, mobileNumber: String, ffUid: String, password: String, referCode: String) -> Unit,
+    onOpenForgotPassword: () -> Unit,
+    onDismissForgotPassword: () -> Unit,
+    onForgotMobileChanged: (String) -> Unit,
+    onSendForgotPasswordOtp: () -> Unit,
+    onForgotOtpChanged: (String) -> Unit,
+    onVerifyForgotPasswordOtp: () -> Unit,
+    onChangeForgotMobileStep: () -> Unit,
+    onResetPasswordWithOtp: (newPassword: String, confirmPassword: String) -> Unit,
     onAdminLogin: (password: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -205,7 +214,7 @@ fun AuthScreen(
             when (selectedTab) {
                 AuthTab.PLAYER_LOGIN -> PlayerLoginCard(
                     onLogin = onPlayerLogin,
-                    onDemoLogin = onDemoPlayerLogin
+                    onForgotPasswordClick = onOpenForgotPassword
                 )
 
                 AuthTab.SIGN_UP -> PlayerSignUpCard(
@@ -278,12 +287,25 @@ fun AuthScreen(
             }
         )
     }
+
+    if (forgotPasswordState.isOpen) {
+        ForgotPasswordDialog(
+            state = forgotPasswordState,
+            onDismiss = onDismissForgotPassword,
+            onMobileChanged = onForgotMobileChanged,
+            onSendOtp = onSendForgotPasswordOtp,
+            onOtpChanged = onForgotOtpChanged,
+            onVerifyOtp = onVerifyForgotPasswordOtp,
+            onChangeMobile = onChangeForgotMobileStep,
+            onResetPassword = onResetPasswordWithOtp
+        )
+    }
 }
 
 @Composable
 private fun PlayerLoginCard(
     onLogin: (String, String) -> Unit,
-    onDemoLogin: () -> Unit
+    onForgotPasswordClick: () -> Unit
 ) {
     var identifier by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
@@ -310,8 +332,8 @@ private fun PlayerLoginCard(
             OutlinedTextField(
                 value = identifier,
                 onValueChange = { identifier = it },
-                label = { Text(stringResource(R.string.auth_identifier_label)) },
-                placeholder = { Text(stringResource(R.string.auth_identifier_hint)) },
+                label = { Text(stringResource(R.string.auth_login_identifier_label)) },
+                placeholder = { Text(stringResource(R.string.auth_login_identifier_hint)) },
                 singleLine = true,
                 colors = arenaTextFieldColors(),
                 modifier = Modifier
@@ -340,6 +362,24 @@ private fun PlayerLoginCard(
                     .testTag("player_login_password")
             )
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(
+                    onClick = onForgotPasswordClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("forgot_password_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.auth_forgot_password_button),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ArenaOrange
+                    )
+                }
+            }
+
             Button(
                 onClick = { onLogin(identifier, password) },
                 shape = RoundedCornerShape(10.dp),
@@ -354,33 +394,17 @@ private fun PlayerLoginCard(
                 Spacer(modifier = Modifier.size(6.dp))
                 Text(stringResource(R.string.auth_login_button), style = MaterialTheme.typography.labelLarge)
             }
-
-            OutlinedButton(
-                onClick = onDemoLogin,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, ArenaEmerald),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = ArenaEmerald),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("demo_player_login_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.auth_demo_login_button),
-                    style = MaterialTheme.typography.labelLarge,
-                    textAlign = TextAlign.Center
-                )
-            }
         }
     }
 }
 
 @Composable
 private fun PlayerSignUpCard(
-    onSignUp: (String, String, String, String, String) -> Unit
+    onSignUp: (String, String, String, String, String, String) -> Unit
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var identifier by rememberSaveable { mutableStateOf("") }
+    var mobileNumber by rememberSaveable { mutableStateOf("") }
     var ffUid by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var referCode by rememberSaveable { mutableStateOf("") }
@@ -419,13 +443,28 @@ private fun PlayerSignUpCard(
             OutlinedTextField(
                 value = identifier,
                 onValueChange = { identifier = it },
-                label = { Text(stringResource(R.string.auth_identifier_label)) },
-                placeholder = { Text(stringResource(R.string.auth_identifier_hint)) },
+                label = { Text(stringResource(R.string.auth_username_label)) },
+                placeholder = { Text(stringResource(R.string.auth_username_hint)) },
                 singleLine = true,
                 colors = arenaTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("signup_identifier_input")
+            )
+
+            OutlinedTextField(
+                value = mobileNumber,
+                onValueChange = { input ->
+                    mobileNumber = input.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }.take(16)
+                },
+                label = { Text(stringResource(R.string.auth_mobile_label)) },
+                placeholder = { Text(stringResource(R.string.auth_mobile_hint)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                colors = arenaTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("signup_mobile_input")
             )
 
             OutlinedTextField(
@@ -481,7 +520,7 @@ private fun PlayerSignUpCard(
             )
 
             Button(
-                onClick = { onSignUp(name, identifier, ffUid, password, referCode) },
+                onClick = { onSignUp(name, identifier, mobileNumber, ffUid, password, referCode) },
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = ArenaOrange, contentColor = Color.White),
                 contentPadding = PaddingValues(vertical = 12.dp),

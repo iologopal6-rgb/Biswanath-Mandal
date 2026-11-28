@@ -121,6 +121,7 @@ fun ArenaApp(viewModel: ArenaViewModel) {
     val uiStatus by viewModel.uiStatus.collectAsStateWithLifecycle()
     val pendingJoinMatch by viewModel.pendingJoinMatch.collectAsStateWithLifecycle()
     val walletForm by viewModel.walletForm.collectAsStateWithLifecycle()
+    val forgotPasswordState by viewModel.forgotPasswordState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -175,9 +176,17 @@ fun ArenaApp(viewModel: ArenaViewModel) {
             ) { innerPadding ->
                 AuthScreen(
                     config = state.config,
+                    forgotPasswordState = forgotPasswordState,
                     onPlayerLogin = viewModel::onPlayerLogin,
                     onPlayerSignUp = viewModel::onPlayerSignUp,
-                    onDemoPlayerLogin = viewModel::onDemoPlayerLogin,
+                    onOpenForgotPassword = viewModel::onOpenForgotPassword,
+                    onDismissForgotPassword = viewModel::onDismissForgotPassword,
+                    onForgotMobileChanged = viewModel::onForgotMobileChanged,
+                    onSendForgotPasswordOtp = viewModel::onSendForgotPasswordOtp,
+                    onForgotOtpChanged = viewModel::onForgotOtpChanged,
+                    onVerifyForgotPasswordOtp = viewModel::onVerifyForgotPasswordOtp,
+                    onChangeForgotMobileStep = viewModel::onChangeForgotMobileStep,
+                    onResetPasswordWithOtp = viewModel::onResetPasswordWithOtp,
                     onAdminLogin = viewModel::onAdminLogin,
                     modifier = Modifier.padding(innerPadding)
                 )

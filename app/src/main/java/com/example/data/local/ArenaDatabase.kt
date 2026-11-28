@@ -17,9 +17,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WalletTransactionEntity::class,
         CoinPaymentRequestEntity::class,
         SupportTicketEntity::class,
-        BannedFfUidEntity::class
+        BannedFfUidEntity::class,
+        PasswordResetOtpEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class ArenaDatabase : RoomDatabase() {
@@ -68,6 +69,22 @@ abstract class ArenaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player_accounts ADD COLUMN mobileNumber TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `password_reset_otps` (" +
+                        "`playerId` INTEGER NOT NULL, " +
+                        "`mobileNumber` TEXT NOT NULL, " +
+                        "`otpCode` TEXT NOT NULL, " +
+                        "`expiresAtMillis` INTEGER NOT NULL, " +
+                        "`createdAtMillis` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`playerId`)" +
+                    ")"
+                )
+            }
+        }
+
         @Volatile
         private var instance: ArenaDatabase? = null
 
@@ -78,7 +95,7 @@ abstract class ArenaDatabase : RoomDatabase() {
                     ArenaDatabase::class.java,
                     "ff_arena.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

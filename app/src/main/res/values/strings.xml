@@ -39,7 +39,7 @@
     <string name="save">Save</string>
     <string name="wallet_total_balance">Total Wallet Coin Balance</string>
     <string name="wallet_demo_badge">ARENA WALLET</string>
-    <string name="wallet_add_title">Payment Receive &amp; Coin Add Request</string>
+    <string name="wallet_add_title">Scan QR &amp; Coin Add Request</string>
     <string name="wallet_amount_label">Coin / Amount (₹)</string>
     <string name="wallet_amount_hint">e.g., 50</string>
     <string name="wallet_deposit_min_helper">Minimum deposit: ₹5</string>
@@ -47,11 +47,11 @@
     <string name="wallet_withdraw_amount_hint">Minimum 50</string>
     <string name="wallet_request_coins_button">Send Coin Add Request</string>
     <string name="wallet_payment_method_label">Payment Method</string>
-    <string name="wallet_txn_ref_label">Transaction ID / Last 4 Digits</string>
-    <string name="wallet_txn_ref_hint">e.g., TXN849201 or 4821</string>
-    <string name="wallet_receive_account_title">Official Payment Receive &amp; QR Code</string>
-    <string name="wallet_pay_via_upi_app">Pay via UPI App</string>
-    <string name="wallet_no_upi_app">No UPI app found. Scan the QR code or copy the UPI ID to send payment.</string>
+    <string name="wallet_txn_ref_label">UTR Number</string>
+    <string name="wallet_txn_ref_hint">e.g., 412890341256</string>
+    <string name="wallet_txn_ref_helper">Enter the 12-digit UTR number from your UPI payment receipt</string>
+    <string name="wallet_receive_account_title">Official Payment QR Code</string>
+    <string name="wallet_qr_only_badge">QR Payment Only</string>
     <string name="wallet_withdraw_title">Withdraw Request</string>
     <string name="wallet_upi_label">Your UPI ID (For Admin Payment)</string>
     <string name="wallet_upi_hint">example@upi or 98XXXXXXXX@ybl</string>
@@ -79,7 +79,7 @@
     <string name="msg_min_withdraw_error">Minimum withdrawal is ₹50.</string>
     <string name="msg_invalid_withdraw_upi">Please enter a valid UPI ID (e.g., name@upi).</string>
     <string name="msg_coin_request_sent">₹%1$d coin add request sent to Admin!</string>
-    <string name="msg_invalid_coin_request">Enter at least ₹5 and a valid Transaction ID.</string>
+    <string name="msg_invalid_coin_request">Enter at least ₹5 and a valid UTR Number.</string>
     <string name="msg_invalid_withdraw">Enter a valid UPI ID and at least ₹50.</string>
     <string name="msg_withdraw_insufficient">Insufficient coin balance!</string>
     <string name="msg_withdraw_success">₹%1$d withdraw request (UPI: %2$s) sent! Your UPI ID is now visible in the Admin Panel.</string>
@@ -208,22 +208,20 @@
     <string name="admin_rule_label_format">Rule %1$d</string>
     <string name="admin_rule_hint">e.g., No teaming or third-party scripts allowed</string>
 
-    <string name="admin_receive_settings_title">Payment Receive &amp; QR Code Settings</string>
-    <string name="admin_receive_upi_label">Receive UPI ID</string>
-    <string name="admin_receive_mobile_label">Receive Mobile / bKash / Nagad</string>
+    <string name="admin_receive_settings_title">Payment QR Code Settings</string>
     <string name="admin_receive_note_label">Instructions for Players</string>
-    <string name="admin_qr_toggle_title">Enable Payment QR Code</string>
-    <string name="admin_qr_toggle_subtitle">When enabled, players can scan the QR code in Wallet to send money</string>
+    <string name="admin_qr_toggle_title">Payment QR Code Active</string>
+    <string name="admin_qr_toggle_subtitle">Only QR payment is enabled for player deposits in Wallet</string>
     <string name="admin_qr_label_input">QR Merchant Name / Label</string>
     <string name="admin_qr_upload_button">Upload Custom QR Image</string>
-    <string name="admin_qr_reset_auto">Use Auto UPI QR</string>
+    <string name="admin_qr_reset_auto">Use Default QR</string>
     <string name="admin_qr_upload_success">Custom QR image selected! Tap Save Settings.</string>
-    <string name="admin_save_config_button">Save Settings</string>
-    <string name="admin_config_saved">Payment, QR, and Support settings updated!</string>
+    <string name="admin_save_config_button">Save QR Settings</string>
+    <string name="admin_config_saved">Payment QR and Support settings updated!</string>
 
     <string name="qr_default_label">FF Arena Official Pay</string>
     <string name="qr_custom_badge">Scan Official Payment QR</string>
-    <string name="qr_scan_upi_hint">Scan &amp; Pay • UPI: %1$s</string>
+    <string name="qr_scan_upi_hint">Scan this QR code to pay and enter your UTR Number</string>
     <string name="qr_zoom_button">Enlarge QR</string>
     <string name="close_label">Close</string>
     <string name="cd_payment_qr">Payment QR Code</string>
@@ -249,7 +247,7 @@
     <string name="admin_req_filter_withdraw">Withdraw (UPI)</string>
     <string name="admin_req_filter_deposit">Coin Add</string>
     <string name="admin_player_upi_label">Player UPI ID (Send Money Here):</string>
-    <string name="admin_player_txn_label">Payment Reference / Txn ID:</string>
+    <string name="admin_player_txn_label">UTR Number / Payment Reference:</string>
     <string name="admin_no_requests">No payment requests found.</string>
     <string name="admin_approve">Approve</string>
     <string name="admin_reject">Reject</string>

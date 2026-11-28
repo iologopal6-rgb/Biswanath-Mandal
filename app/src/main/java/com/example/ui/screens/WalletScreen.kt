@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -25,15 +24,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
-import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.AssistChip
@@ -86,7 +84,6 @@ import com.example.ui.components.PaymentQrCard
 import com.example.ui.components.PaymentQrZoomDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.arenaTextFieldColors
-import com.example.ui.components.buildUpiPaymentUri
 import com.example.ui.state.WalletFormState
 import com.example.ui.state.WalletTransactionFilter
 import com.example.ui.theme.ArenaBorder
@@ -179,13 +176,10 @@ fun WalletScreen(
                 PaymentReceiveAndCoinRequestCard(
                     config = config,
                     amountText = formState.requestAmountText,
-                    selectedMethod = formState.requestMethod,
                     referenceText = formState.requestReferenceText,
                     onAmountChanged = onRequestAmountChanged,
-                    onMethodChanged = onRequestMethodChanged,
                     onReferenceChanged = onRequestReferenceChanged,
-                    onSubmitRequest = onSubmitCoinRequest,
-                    onCopyFeedback = onCopyFeedback
+                    onSubmitRequest = onSubmitCoinRequest
                 )
             }
 
@@ -725,18 +719,12 @@ private fun ReferAndEarnCard(
 private fun PaymentReceiveAndCoinRequestCard(
     config: ArenaConfig,
     amountText: String,
-    selectedMethod: String,
     referenceText: String,
     onAmountChanged: (String) -> Unit,
-    onMethodChanged: (String) -> Unit,
     onReferenceChanged: (String) -> Unit,
-    onSubmitRequest: () -> Unit,
-    onCopyFeedback: (String) -> Unit
+    onSubmitRequest: () -> Unit
 ) {
-    val clipboardManager = LocalClipboardManager.current
-    val context = LocalContext.current
     var showQrZoom by rememberSaveable { mutableStateOf(false) }
-    val methods = listOf("UPI", "bKash", "Nagad")
     val quickDepositAmounts = listOf(5, 20, 50, 100, 250)
 
     Card(
@@ -764,122 +752,54 @@ private fun PaymentReceiveAndCoinRequestCard(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.AccountBalance,
-                            contentDescription = null,
-                            tint = ArenaEmerald,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.wallet_receive_account_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = ArenaEmerald
-                        )
-                    }
-
-                    if (config.qrEnabled) {
-                        PaymentQrCard(
-                            upiId = config.receiveUpiId,
-                            qrLabel = config.qrLabel,
-                            customQrImagePath = config.customQrImagePath,
-                            qrSize = 168.dp,
-                            onZoomClick = { showQrZoom = true }
-                        )
-                    }
-
-                    CopyableAccountRow(
-                        label = "UPI",
-                        value = config.receiveUpiId,
-                        onCopy = {
-                            clipboardManager.setText(AnnotatedString(config.receiveUpiId))
-                            onCopyFeedback("UPI ID")
-                        }
-                    )
-                    CopyableAccountRow(
-                        label = "Mobile",
-                        value = config.receiveMobileNumber,
-                        onCopy = {
-                            clipboardManager.setText(AnnotatedString(config.receiveMobileNumber))
-                            onCopyFeedback("Payment Number")
-                        }
-                    )
-                    Text(
-                        text = config.receiveNote,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ArenaTextSecondary
-                    )
-
-                    if (config.qrEnabled && config.receiveUpiId.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = {
-                                val enteredAmt = amountText.toIntOrNull()?.takeIf { it >= 5 }
-                                val upiUri = buildUpiPaymentUri(
-                                    upiId = config.receiveUpiId,
-                                    merchantLabel = config.qrLabel,
-                                    amount = enteredAmt
-                                )
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(upiUri))
-                                val launched = runCatching {
-                                    context.startActivity(intent)
-                                    true
-                                }.getOrDefault(false)
-                                if (!launched) {
-                                    clipboardManager.setText(AnnotatedString(config.receiveUpiId))
-                                    onCopyFeedback("UPI ID (${context.getString(R.string.wallet_no_upi_app)})")
-                                }
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, ArenaEmerald),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ArenaEmerald),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .testTag("wallet_pay_upi_app_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                imageVector = Icons.Filled.QrCode2,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                tint = ArenaEmerald,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.size(6.dp))
                             Text(
-                                text = stringResource(R.string.wallet_pay_via_upi_app),
-                                style = MaterialTheme.typography.labelMedium
+                                text = stringResource(R.string.wallet_receive_account_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = ArenaEmerald
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = ArenaEmerald.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.wallet_qr_only_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ArenaEmerald,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
-                }
-            }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                methods.forEach { method ->
-                    val selected = method == selectedMethod
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onMethodChanged(method) },
-                        label = { Text(method, style = MaterialTheme.typography.labelMedium) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = ArenaSlate,
-                            labelColor = ArenaTextMuted,
-                            selectedContainerColor = ArenaEmerald,
-                            selectedLabelColor = ArenaObsidian
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selected,
-                            borderColor = ArenaBorder,
-                            selectedBorderColor = ArenaEmerald
-                        ),
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                    PaymentQrCard(
+                        upiId = config.receiveUpiId,
+                        qrLabel = config.qrLabel,
+                        customQrImagePath = config.customQrImagePath,
+                        qrSize = 180.dp,
+                        onZoomClick = { showQrZoom = true }
                     )
+
+                    if (config.receiveNote.isNotBlank()) {
+                        Text(
+                            text = config.receiveNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ArenaTextSecondary
+                        )
+                    }
                 }
             }
 
@@ -931,6 +851,12 @@ private fun PaymentReceiveAndCoinRequestCard(
                 onValueChange = onReferenceChanged,
                 label = { Text(stringResource(R.string.wallet_txn_ref_label)) },
                 placeholder = { Text(stringResource(R.string.wallet_txn_ref_hint)) },
+                supportingText = {
+                    Text(
+                        text = stringResource(R.string.wallet_txn_ref_helper),
+                        color = ArenaTextMuted
+                    )
+                },
                 singleLine = true,
                 colors = arenaTextFieldColors(),
                 modifier = Modifier
@@ -966,41 +892,6 @@ private fun PaymentReceiveAndCoinRequestCard(
             customQrImagePath = config.customQrImagePath,
             onDismiss = { showQrZoom = false }
         )
-    }
-}
-
-@Composable
-private fun CopyableAccountRow(
-    label: String,
-    value: String,
-    onCopy: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(ArenaObsidian.copy(alpha = 0.45f))
-            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = "$label: $value",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.White,
-            modifier = Modifier.weight(1f)
-        )
-        IconButton(
-            onClick = onCopy,
-            modifier = Modifier.minimumInteractiveComponentSize()
-        ) {
-            Icon(
-                imageVector = Icons.Filled.ContentCopy,
-                contentDescription = stringResource(R.string.cd_copy),
-                tint = ArenaEmerald,
-                modifier = Modifier.size(16.dp)
-            )
-        }
     }
 }
 

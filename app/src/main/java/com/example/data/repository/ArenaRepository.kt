@@ -64,8 +64,8 @@ data class BannedFfUid(
 
 data class ArenaConfig(
     val receiveUpiId: String = "ffarena.pay@upi",
-    val receiveMobileNumber: String = "01700-000000 (bKash/Nagad)",
-    val receiveNote: String = "Scan the QR code or send money via UPI and submit a request with Transaction ID (Min ₹5).",
+    val receiveMobileNumber: String = "",
+    val receiveNote: String = "Scan the Payment QR code above to pay, then enter the amount and UTR Number (Min ₹5).",
     val qrEnabled: Boolean = true,
     val qrLabel: String = "FF Arena Official Pay",
     val customQrImagePath: String = "",
@@ -330,8 +330,8 @@ class ArenaRepository(private val dao: ArenaDao) {
                         ArenaConfigEntity(
                             id = 1,
                             receiveUpiId = "ffarena.pay@upi",
-                            receiveMobileNumber = "01700-000000 (bKash/Nagad)",
-                            receiveNote = "Scan the QR code or send money via UPI and submit a request with Transaction ID (Min ₹5).",
+                            receiveMobileNumber = "",
+                            receiveNote = "Scan the Payment QR code above to pay, then enter the amount and UTR Number (Min ₹5).",
                             qrEnabled = true,
                             qrLabel = "FF Arena Official Pay",
                             customQrImagePath = "",

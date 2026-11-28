@@ -61,7 +61,7 @@ sealed interface ArenaUiStatus {
 
 data class WalletFormState(
     val requestAmountText: String = "",
-    val requestMethod: String = "UPI",
+    val requestMethod: String = "QR",
     val requestReferenceText: String = "",
     val upiIdText: String = "",
     val withdrawAmountText: String = ""

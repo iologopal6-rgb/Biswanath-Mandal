@@ -1947,10 +1947,7 @@ private fun AdminPaymentsTab(
     onProcessRequest: (requestId: Long, approve: Boolean, note: String) -> Unit,
     onCopyFeedback: (String) -> Unit
 ) {
-    var upiId by rememberSaveable(config.receiveUpiId) { mutableStateOf(config.receiveUpiId) }
-    var mobileNumber by rememberSaveable(config.receiveMobileNumber) { mutableStateOf(config.receiveMobileNumber) }
     var receiveNote by rememberSaveable(config.receiveNote) { mutableStateOf(config.receiveNote) }
-    var qrEnabled by rememberSaveable(config.qrEnabled) { mutableStateOf(config.qrEnabled) }
     var qrLabel by rememberSaveable(config.qrLabel) { mutableStateOf(config.qrLabel) }
     var customQrPath by rememberSaveable(config.customQrImagePath) { mutableStateOf(config.customQrImagePath) }
 
@@ -1974,15 +1971,12 @@ private fun AdminPaymentsTab(
                 customQrPath = savedPath
                 onSaveConfig(
                     config.copy(
-                        receiveUpiId = upiId,
-                        receiveMobileNumber = mobileNumber,
                         receiveNote = receiveNote,
                         qrEnabled = true,
                         qrLabel = qrLabel,
                         customQrImagePath = savedPath
                     )
                 )
-                qrEnabled = true
                 coroutineScope.launch {
                     snackbarHostState.showSnackbar(context.getString(R.string.admin_qr_upload_success))
                 }
@@ -2020,14 +2014,10 @@ private fun AdminPaymentsTab(
                 ) {
                     SectionHeader(title = stringResource(R.string.admin_receive_settings_title))
 
-                    // QR Code ON/OFF Toggle
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (qrEnabled) ArenaEmeraldSurface else ArenaObsidian.copy(alpha = 0.5f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (qrEnabled) ArenaEmerald.copy(alpha = 0.6f) else ArenaBorder
-                        ),
+                        color = ArenaEmeraldSurface,
+                        border = BorderStroke(1.dp, ArenaEmerald.copy(alpha = 0.6f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -2040,7 +2030,7 @@ private fun AdminPaymentsTab(
                             Icon(
                                 imageVector = Icons.Filled.QrCode2,
                                 contentDescription = null,
-                                tint = if (qrEnabled) ArenaEmerald else ArenaTextMuted,
+                                tint = ArenaEmerald,
                                 modifier = Modifier.size(24.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
@@ -2055,102 +2045,75 @@ private fun AdminPaymentsTab(
                                     color = ArenaTextMuted
                                 )
                             }
-                            Switch(
-                                checked = qrEnabled,
-                                onCheckedChange = { enabled ->
-                                    qrEnabled = enabled
-                                    onSaveConfig(
-                                        config.copy(
-                                            receiveUpiId = upiId,
-                                            receiveMobileNumber = mobileNumber,
-                                            receiveNote = receiveNote,
-                                            qrEnabled = enabled,
-                                            qrLabel = qrLabel,
-                                            customQrImagePath = customQrPath
-                                        )
-                                    )
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = ArenaObsidian,
-                                    checkedTrackColor = ArenaEmerald,
-                                    uncheckedThumbColor = ArenaTextMuted,
-                                    uncheckedTrackColor = ArenaSlate
-                                ),
-                                modifier = Modifier.testTag("admin_qr_toggle_switch")
-                            )
                         }
                     }
 
-                    if (qrEnabled) {
-                        PaymentQrCard(
-                            upiId = upiId,
-                            qrLabel = qrLabel,
-                            customQrImagePath = customQrPath,
-                            qrSize = 152.dp
-                        )
+                    PaymentQrCard(
+                        upiId = config.receiveUpiId,
+                        qrLabel = qrLabel,
+                        customQrImagePath = customQrPath,
+                        qrSize = 152.dp
+                    )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                qrPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, ArenaEmerald),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ArenaEmerald),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("admin_upload_qr_button")
                         ) {
-                            OutlinedButton(
+                            Icon(
+                                imageVector = Icons.Filled.UploadFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = stringResource(R.string.admin_qr_upload_button),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+
+                        if (customQrPath.isNotBlank()) {
+                            TextButton(
                                 onClick = {
-                                    qrPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    customQrPath = ""
+                                    onSaveConfig(
+                                        config.copy(
+                                            receiveNote = receiveNote,
+                                            qrEnabled = true,
+                                            qrLabel = qrLabel,
+                                            customQrImagePath = ""
+                                        )
                                     )
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, ArenaEmerald),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ArenaEmerald),
                                 modifier = Modifier
-                                    .weight(1f)
                                     .minimumInteractiveComponentSize()
-                                    .testTag("admin_upload_qr_button")
+                                    .testTag("admin_reset_auto_qr_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.UploadFile,
+                                    imageVector = Icons.Filled.Refresh,
                                     contentDescription = null,
+                                    tint = ArenaOrange,
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.size(6.dp))
+                                Spacer(modifier = Modifier.size(4.dp))
                                 Text(
-                                    text = stringResource(R.string.admin_qr_upload_button),
-                                    style = MaterialTheme.typography.labelMedium
+                                    text = stringResource(R.string.admin_qr_reset_auto),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ArenaOrange
                                 )
-                            }
-
-                            if (customQrPath.isNotBlank()) {
-                                TextButton(
-                                    onClick = {
-                                        customQrPath = ""
-                                        onSaveConfig(
-                                            config.copy(
-                                                receiveUpiId = upiId,
-                                                receiveMobileNumber = mobileNumber,
-                                                receiveNote = receiveNote,
-                                                qrEnabled = qrEnabled,
-                                                qrLabel = qrLabel,
-                                                customQrImagePath = ""
-                                            )
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("admin_reset_auto_qr_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Refresh,
-                                        contentDescription = null,
-                                        tint = ArenaOrange,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.size(4.dp))
-                                    Text(
-                                        text = stringResource(R.string.admin_qr_reset_auto),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ArenaOrange
-                                    )
-                                }
                             }
                         }
                     }
@@ -2167,28 +2130,6 @@ private fun AdminPaymentsTab(
                     )
 
                     OutlinedTextField(
-                        value = upiId,
-                        onValueChange = { upiId = it },
-                        label = { Text(stringResource(R.string.admin_receive_upi_label)) },
-                        singleLine = true,
-                        colors = arenaTextFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_receive_upi_input")
-                    )
-
-                    OutlinedTextField(
-                        value = mobileNumber,
-                        onValueChange = { mobileNumber = it },
-                        label = { Text(stringResource(R.string.admin_receive_mobile_label)) },
-                        singleLine = true,
-                        colors = arenaTextFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_receive_mobile_input")
-                    )
-
-                    OutlinedTextField(
                         value = receiveNote,
                         onValueChange = { receiveNote = it },
                         label = { Text(stringResource(R.string.admin_receive_note_label)) },
@@ -2201,10 +2142,8 @@ private fun AdminPaymentsTab(
                         onClick = {
                             onSaveConfig(
                                 config.copy(
-                                    receiveUpiId = upiId,
-                                    receiveMobileNumber = mobileNumber,
                                     receiveNote = receiveNote,
-                                    qrEnabled = qrEnabled,
+                                    qrEnabled = true,
                                     qrLabel = qrLabel,
                                     customQrImagePath = customQrPath
                                 )
@@ -2596,7 +2535,7 @@ private fun AdminPaymentRequestCard(
                     IconButton(
                         onClick = {
                             clipboardManager.setText(AnnotatedString(request.paymentAccount))
-                            val label = if (isWithdraw) "UPI ID" else "Txn Ref"
+                            val label = if (isWithdraw) "UPI ID" else "UTR Number"
                             onCopyAccount(label, request.paymentAccount)
                         },
                         modifier = Modifier

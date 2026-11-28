@@ -476,7 +476,7 @@ private fun PlayerSupportTicketCard(ticket: SupportTicket) {
 @Composable
 private fun FaqSectionCard() {
     val faqs = listOf(
-        "How long does it take to add coins?" to "Send money to the payment receive account and submit a request with the Transaction ID. An admin will verify it and credit the coins to your account.",
+        "How long does it take to add coins?" to "Scan the Payment QR code in Wallet and submit a request with your UTR Number. An admin will verify it and credit the coins to your account.",
         "Where do I find the Room ID & Password?" to "After joining a match, you can view and copy the Room ID and Password in one tap from the My Matches tab or directly on the match card.",
         "How long does a withdraw request take?" to "Submit a withdraw request with a valid UPI ID or mobile number, and an admin will review and process your payout."
     )

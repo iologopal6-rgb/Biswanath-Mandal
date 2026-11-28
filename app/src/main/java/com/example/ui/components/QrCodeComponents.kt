@@ -198,7 +198,7 @@ fun PaymentQrCard(
                 text = if (isCustomImage) {
                     stringResource(R.string.qr_custom_badge)
                 } else {
-                    stringResource(R.string.qr_scan_upi_hint, upiId)
+                    stringResource(R.string.qr_scan_upi_hint)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = ArenaTextSecondary,
@@ -278,7 +278,11 @@ fun PaymentQrZoomDialog(
                     )
                 }
                 Text(
-                    text = stringResource(R.string.qr_scan_upi_hint, upiId),
+                    text = if (isCustomImage) {
+                        stringResource(R.string.qr_custom_badge)
+                    } else {
+                        stringResource(R.string.qr_scan_upi_hint)
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = ArenaTextMuted,
                     textAlign = TextAlign.Center

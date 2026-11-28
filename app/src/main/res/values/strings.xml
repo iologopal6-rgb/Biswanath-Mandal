@@ -90,8 +90,8 @@
     <string name="auth_tab_player_login">Player Login</string>
     <string name="auth_tab_signup">Sign Up</string>
     <string name="auth_tab_admin_login">Admin Login</string>
-    <string name="auth_name_label">Your Name</string>
-    <string name="auth_name_hint">e.g., Alex Gamer</string>
+    <string name="auth_name_label">FF ID Name</string>
+    <string name="auth_name_hint">e.g., SK_PRO_FF</string>
     <string name="auth_login_identifier_label">Mobile Number or Username</string>
     <string name="auth_login_identifier_hint">e.g., 9876543210 or alex_ff</string>
     <string name="auth_username_label">Username</string>
